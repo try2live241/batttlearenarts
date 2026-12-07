@@ -10,6 +10,7 @@
 *{box-sizing:border-box;margin:0;padding:0;user-select:none;font-family:'Segoe UI',system-ui,sans-serif}
 body{overflow:hidden;background:#0d1117;color:#e6edf3;font-size:13px}
 #gl{position:fixed;inset:0;width:100vw;height:100vh;display:block}
+#vig{position:fixed;inset:0;pointer-events:none;display:none;background:radial-gradient(ellipse at 50% 45%,rgba(0,0,0,0) 56%,rgba(12,16,22,.24) 100%)}
 #ov2d{position:fixed;inset:0;pointer-events:none}
 #selBox{position:fixed;border:1px solid #58a6ff;background:rgba(88,166,255,.15);display:none;pointer-events:none}
 .panel{background:rgba(16,22,30,.92);border:1px solid #30363d;border-radius:6px;backdrop-filter:blur(6px)}
@@ -58,6 +59,8 @@ input[type=text]:focus{outline:none;border-color:#f0b429}
 #chat.open #chatInput{display:block}
 #placeBanner{position:fixed;top:120px;left:50%;transform:translateX(-50%);padding:9px 18px;border-radius:6px;background:rgba(120,53,15,.92);border:1px solid #f59e0b;color:#fde68a;font-weight:700;font-size:14px;text-align:center;display:none;pointer-events:none;z-index:5}
 #placeBanner.bottom{top:auto;bottom:150px}
+#perfHud{position:fixed;top:98px;right:8px;z-index:6;background:rgba(2,6,23,.78);border:1px solid #334155;border-radius:5px;padding:5px 8px;font:11px/1.5 Consolas,monospace;color:#a5f3fc;display:none;white-space:pre;pointer-events:none;text-align:left}
+body.touch #perfHud{top:auto;bottom:220px;right:4px}
 #placeHint{color:#fca5a5;font-size:12px;font-weight:600;min-height:14px;margin-top:2px}
 #alerts{position:fixed;top:54px;left:50%;transform:translateX(-50%);display:flex;flex-direction:column;gap:4px;align-items:center;pointer-events:auto}
 .al{padding:5px 12px;border-radius:4px;background:rgba(127,29,29,.92);border:1px solid #ef4444;color:#fff;font-weight:600;cursor:pointer;font-size:12px;transition:background .3s,border-color .3s}
@@ -141,6 +144,7 @@ body:not(.touch) #chat{left:auto;right:8px;bottom:148px}
 </head>
 <body>
 <canvas id="gl"></canvas>
+<div id="vig"></div>
 <canvas id="ov2d"></canvas>
 <div id="selBox"></div>
 
@@ -148,7 +152,7 @@ body:not(.touch) #chat{left:auto;right:8px;bottom:148px}
   <div class="panel lbox">
     <div>
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><h1>Battle Arena<span class="verTag">v1.0.6</span></h1><button class="btn" id="btnLobbySet" onclick="UI.openSettings()">⚙ Cài đặt</button></div>
-      <div style="color:#8b949e;font-size:12px;margin-bottom:8px">Chiến thuật thời gian thực • Bản đồ biển đảo rộng • Hải quân & không quân • Tự chọn vị trí thủ đô • 1-4 người chơi</div>
+      <div style="color:#8b949e;font-size:12px;margin-bottom:8px">Chiến thuật thời gian thực • Bản đồ biển đảo rộng • Hải quân & không quân • Tự chọn vị trí thủ đô • Thắng khi hạ toàn bộ thủ đô đối phương • 1-4 người chơi</div>
       <div class="row">
         <div style="flex:1"><h3>Tên Quốc Gia</h3><input id="inNation" type="text" maxlength="20" value="Cộng hòa Valoria"></div>
         <div style="flex:1"><h3>Tên Thủ Đô</h3><input id="inCap" type="text" maxlength="20" value="Aurelia"></div>
@@ -228,6 +232,7 @@ body:not(.touch) #chat{left:auto;right:8px;bottom:148px}
   </div>
   <div id="placeBanner"><div id="placeMain"></div><div id="placeHint"></div></div>
   <div id="alerts"></div>
+  <div id="perfHud"></div>
   <div id="chat"><div id="chatLog"></div><input id="chatInput" type="text" maxlength="160" placeholder="Enter: gửi • /help: danh sách lệnh • /a: chat đồng minh • Esc: đóng"></div>
   <div id="botleft" class="panel"><canvas id="minimap" width="184" height="184"></canvas></div>
   <div id="botmid" class="panel">
@@ -1069,7 +1074,8 @@ const SIM = (() => {
       steerDir: 1,
       lastHit: -1,
       npT: 0, bestD: 1e9, ordRef: null,
-      slowT: 0, isCmdr: false
+      slowT: 0, isCmdr: false,
+      engTid: 0, scanAt: 0, scanTid: -1   // A-move: mục tiêu đang áp sát + cache quét định kỳ
     };
     if (spec.air) {
       u.fuelMax = Math.trunc((spec.tank * (CONFIG.PATHS[S.players[owner].path].airTankMult || 100)) / 100);
@@ -1104,7 +1110,7 @@ const SIM = (() => {
       queue: [],
       rallyX: clamp(x + 420, 400, (WM - 400)),
       rallyZ: clamp(z + 240, 400, (WM - 400)),
-      capProg: type === 'CAP' ? CONFIG.CAP_MAX : 0,
+      capProg: (type === 'CAP' || type === 'ALT_CAP') ? CONFIG.CAP_MAX : 0,
       unrest: 0,
       garrisoned: true,
       lvl: 1,
@@ -1623,7 +1629,7 @@ const SIM = (() => {
         const pick = unowned[randInt(Math.min(3, unowned.length))];
         targetX = pick.x; targetZ = pick.z;
       } else {
-        const enemyCap = S.blds.find(b => b.type === 'CAP' && isEnemy(b.owner, p.id));
+        const enemyCap = S.blds.find(b => b.type === 'CAP' && isEnemy(b.owner, p.id)) || S.blds.find(b => b.type === 'ALT_CAP' && isEnemy(b.owner, p.id));
         if (enemyCap) { targetX = enemyCap.x; targetZ = enemyCap.z; }
       }
       applyCommands([{ pid: p.id, t: 'AMOVE', ids: combatUnits.map(u => u.id), x: targetX, z: targetZ }]);
@@ -1906,7 +1912,7 @@ const SIM = (() => {
         }
       }
 
-      if (b.type === 'CAP') {
+      if ((b.type === 'CAP' || b.type === 'ALT_CAP') && b.prog >= b.maxProg) {
         const nearByOwner = [0, 0, 0, 0];
         for (let j = 0; j < S.units.length; j++) {
           const u = S.units[j];
@@ -1928,16 +1934,17 @@ const SIM = (() => {
             if (b.capProg < CONFIG.CAP_MAX) b.capProg = Math.min(CONFIG.CAP_MAX, b.capProg + 25);
             if (b.hp < b.maxHp && S.tick % 5 === 0) b.hp = Math.min(b.maxHp, b.hp + 8);
           } else {
-            // Phải phá sập thành (HP = 0) mới bắt đầu chiếm được
+            // Quân mặt đất áp sát → đếm ngược chiếm đóng (không cần phá tường trước)
             const defMult = CONFIG.PATHS[S.players[b.origOwner].path].capDefMult;
-            const rate = b.hp > 0 ? 0 : Math.max(8, Math.trunc((domPower * 22) / defMult));
+            const rate = Math.max(6, Math.trunc((domPower * 1100) / (defMult * 100)));
             b.capProg -= rate;
             if (S.tick % 30 === 0) S.events.push({ t: 'cap_hit', pid: b.owner, x: b.x, z: b.z });
             if (b.capProg <= 0) {
               const prevOwner = b.owner;
               b.owner = domPid;
               b.capProg = CONFIG.CAP_MAX;
-              b.hp = Math.trunc(b.maxHp * 0.6);
+              b.hp = Math.max(b.hp, Math.trunc(b.maxHp * 0.6));
+              if (b.unrest === undefined) b.unrest = 0;
               if (domPid !== b.origOwner) {
                 S.players[domPid].stats.caps++;
                 b.unrest = 150;
@@ -2021,6 +2028,8 @@ const SIM = (() => {
       const onHill = tileAt(u.x, u.z) === CONFIG.TERRAIN.HILL;
       const baseRng = spec.cls === 'ART' ? Math.trunc((spec.rng * pcfg.artRangeMult) / 100) : spec.rng;
       const effRng = onHill ? Math.trunc((baseRng * 125) / 100) : baseRng;
+      const stopD = Math.trunc((effRng * 90) / 100);   // dừng ở ~0.9 tầm bắn, chỉ tiến tiếp khi địch ra khỏi 100% tầm (chống rung)
+      const detectR = effRng + 350;                    // tầm phát hiện rộng hơn tầm bắn để thấy địch trước
 
       let target = null;
       let moveDest = null;
@@ -2041,7 +2050,12 @@ const SIM = (() => {
           target = findEntityById(ord.tid);
           if (target && !isEnemy(target.owner, u.owner)) target = null;
           if (!target) u.orders.shift();
-          else if (isqrt((target.x - u.x) ** 2 + (target.z - u.z) ** 2) > effRng) moveDest = { x: target.x, z: target.z };
+          else {
+            const d = isqrt((target.x - u.x) ** 2 + (target.z - u.z) ** 2);
+            if (d > effRng || (u.engTid === target.id && d > stopD + 40)) {   // truy kích tới đúng tầm, không đâm vào mục tiêu
+              moveDest = approachPoint(u, target, stopD); u.engTid = target.id;
+            } else u.engTid = 0;
+          }
         } else if (ord.t === 'MOVE') {
           if (isqrt((ord.x - u.x) ** 2 + (ord.z - u.z) ** 2) < (spec.naval ? 220 : 140)) u.orders.shift();
           else moveDest = { x: ord.x, z: ord.z };
@@ -2160,22 +2174,36 @@ const SIM = (() => {
         } else if (ord.t === 'SEEK') {
           // Tự tìm mục tiêu trong tầm nhìn, truy đuổi tới khi hết địch quanh đó
           const seekR = Math.max(effRng + 250, Math.trunc((spec.vis * 110) / 100));
-          target = findNearestEnemy(u.owner, u.x, u.z, seekR);
-          if (!target) u.orders.shift();
-          else if (isqrt((target.x - u.x) ** 2 + (target.z - u.z) ** 2) > effRng) moveDest = { x: target.x, z: target.z };
+          target = scanTarget(u, seekR);
+          if (!target) { u.orders.shift(); u.engTid = 0; }
+          else {
+            const d = isqrt((target.x - u.x) ** 2 + (target.z - u.z) ** 2);
+            if (d > effRng || (u.engTid === target.id && d > stopD + 40)) { moveDest = approachPoint(u, target, stopD); u.engTid = target.id; }
+            else u.engTid = 0;
+          }
         } else if (ord.t === 'AMOVE') {
-          target = findNearestEnemy(u.owner, u.x, u.z, effRng + 250);
+          // A + click vào địch: chỉ nhắm đúng đơn vị đó (chase tới khi vào tầm); click đất: đánh địch gặp trên đường rồi đi tiếp
+          let ptgt = null;
+          if (ord.tid !== undefined && ord.tid !== -1) {
+            ptgt = findEntityById(ord.tid);
+            if (ptgt && (!isEnemy(ptgt.owner, u.owner) || (!ptgt.isBld && !isVisibleTo(u.owner, ptgt)) || !canHitKey(u.type, targetKey(ptgt)))) ptgt = null;
+            if (!ptgt) ord.tid = -1;
+          }
+          target = ptgt || scanTarget(u, detectR);
           if (!target) {
+            u.engTid = 0;
             if (isqrt((ord.x - u.x) ** 2 + (ord.z - u.z) ** 2) < 140) u.orders.shift();
             else moveDest = { x: ord.x, z: ord.z };
-          } else if (isqrt((target.x - u.x) ** 2 + (target.z - u.z) ** 2) > effRng) {
-            moveDest = { x: target.x, z: target.z };
+          } else {
+            const d = isqrt((target.x - u.x) ** 2 + (target.z - u.z) ** 2);
+            if (d > effRng || (u.engTid === target.id && d > stopD + 40)) { moveDest = approachPoint(u, target, stopD); u.engTid = target.id; }
+            else u.engTid = 0;
           }
         }
       }
 
       if (!target && (!u.orders.length || (u.orders[0].t !== 'MOVE' && u.orders[0].t !== 'BUILD' && u.orders[0].t !== 'BOARD' && u.orders[0].t !== 'RTB' && u.orders[0].t !== 'FUEL' && u.orders[0].t !== 'GARR'))) {
-        target = findNearestEnemy(u.owner, u.x, u.z, effRng);
+        target = scanTarget(u, effRng);   // rảnh: chỉ tự vệ trong tầm bắn, không rượt xa
       }
 
       // Không tiến gần đích thêm được trong ~5 giây (bị nước/vật cản chặn) → bỏ lệnh
@@ -2183,7 +2211,11 @@ const SIM = (() => {
         const o0 = u.orders[0] || null;
         if (o0 !== u.ordRef) { u.ordRef = o0; u.bestD = 1e9; u.npT = 0; }
         const dd = isqrt((moveDest.x - u.x) ** 2 + (moveDest.z - u.z) ** 2);
-        if (dd < u.bestD - 30) { u.bestD = dd; u.npT = 0; }
+        // Đang truy kích mục tiêu (engTid): giữ lệnh — mục tiêu chạy cùng tốc độ làm dd không giảm, không tính là kẹt
+        const chasing = target && u.engTid === target.id;
+        if (chasing) { u.npT = 0; u.bestD = Math.min(u.bestD, dd); }
+        else if (dd > u.bestD + 400) { u.bestD = dd; u.npT = 0; }   // đổi đích (bỏ bám → về đích xa): reset tiến trình
+        else if (dd < u.bestD - 30) { u.bestD = dd; u.npT = 0; }
         else if (++u.npT > 75 && o0) { u.orders.shift(); u.ordRef = null; u.path = null; moveDest = null; }
       }
 
@@ -2286,6 +2318,7 @@ const SIM = (() => {
           const row = CONFIG.DMG_MULT[u.type];
           const mult = targetKey === 'WIRE' ? ((row && row.WIRE) || 40) : ((row && row[targetKey]) || 100);
           const finalDmg = Math.max(2, Math.trunc((spec.dmg * mult) / 100));
+          if (!target.isBld) { target.lastAtkPid = u.owner; target.lastAtkT = S.tick; }   // ưu tiên trả đũa kẻ vừa bắn
           applyDamage(u.owner, target, finalDmg, u.x, u.z, (spec.cls !== 'INF' && spec.cls !== 'WRK') || !!spec.heavyShot, u.type);
         }
       }
@@ -2379,6 +2412,68 @@ const SIM = (() => {
       if (d < bestD) { bestD = d; best = Object.assign({ isBld: true }, b); }
     }
     return best;
+  }
+
+  // == A-move (1.0.7 Đợt 1) ==
+  // Khóa bảng sát thương của mục tiêu (theo CONFIG.DMG_MULT, đơn vị không đánh được loại nào thì bỏ qua)
+  function targetKey(t) { return t.isBld ? (t.type === 'WIRE' ? 'WIRE' : 'BLD') : t.type; }
+  function canHitKey(ut, key) {
+    const row = CONFIG.DMG_MULT[ut];
+    if (!row) return true;
+    const m = row[key];
+    return m === undefined ? true : m > 0;   // thiếu cột = sát thương mặc định (100%), vẫn đánh được
+  }
+
+  // Chọn mục tiêu theo ưu tiên: 1) địch vừa bắn mình/đồng minh, 2) quân chiến đấu/công trình có vũ khí, 3) đồ không vũ trang.
+  // Quét định kỳ 5–7.5 Hz, lệch pha theo u.id (không quét mỗi tick). Cache được kiểm tra lại mỗi tick.
+  function scanTarget(u, maxR) {
+    if (u.scanAt && S.tick < u.scanAt) {
+      if (u.scanTid < 0) return null;                                          // chưa quét tới lượt, không có mục tiêu
+      const e = findEntityById(u.scanTid);
+      if (e && isEnemy(e.owner, u.owner) && canHitKey(u.type, targetKey(e))) {
+        if (!e.isBld && !isVisibleTo(u.owner, e)) return null;                 // mất dấu → bỏ, quét lại sau
+        const d = isqrt((e.x - u.x) ** 2 + (e.z - u.z) ** 2);
+        return d <= maxR ? e : null;                                          // ra khỏi tầm phát hiện → bỏ, quét lại sau
+      }
+    }
+    u.scanAt = S.tick + 2 + (u.id % 2);
+    let best = null, bestTier = 9, bestD = 0;
+    const consider = (e, tier, d) => {
+      if (tier < bestTier || (tier === bestTier && d < bestD)) { best = e; bestTier = tier; bestD = d; }
+    };
+    for (let i = 0; i < S.units.length; i++) {
+      const e = S.units[i];
+      if (!isEnemy(e.owner, u.owner) || e.hp <= 0 || e.gone || !isVisibleTo(u.owner, e)) continue;
+      if (!canHitKey(u.type, e.type)) continue;
+      const d = isqrt((e.x - u.x) ** 2 + (e.z - u.z) ** 2);
+      if (d > maxR) continue;
+      const es = CONFIG.UNITS[e.type];
+      let tier = (!es.dmg || es.builder) ? 3 : 2;
+      if (tier === 2 && e.lastAtkPid === u.owner && S.tick - (e.lastAtkT || 0) < 90) tier = 1;
+      consider(e, tier, d);
+    }
+    for (let i = 0; i < S.blds.length; i++) {
+      const b = S.blds[i];
+      if (!isEnemy(b.owner, u.owner) || b.hp <= 0) continue;
+      if (!canHitKey(u.type, b.type === 'WIRE' ? 'WIRE' : 'BLD')) continue;
+      const d = isqrt((b.x - u.x) ** 2 + (b.z - u.z) ** 2);
+      if (d > maxR) continue;
+      consider(Object.assign({ isBld: true }, b), CONFIG.BLDS[b.type] && CONFIG.BLDS[b.type].dmg ? 2 : 3, d);
+    }
+    u.scanTid = best ? best.id : -1;
+    return best;
+  }
+
+  // Điểm dừng cách mục tiêu ~0.9 tầm bắn (không lao vào sát), lệch nhẹ sang bên theo u.id để quân không dồn 1 cục
+  function approachPoint(u, tgt, stopD) {
+    const dx = tgt.x - u.x, dz = tgt.z - u.z;
+    const d = isqrt(dx * dx + dz * dz);
+    if (d <= stopD) return null;
+    const side = ((u.id % 5) - 2) * 55;
+    return {
+      x: tgt.x - Math.trunc((dx * stopD) / d) + Math.trunc((-dz * side) / d),
+      z: tgt.z - Math.trunc((dz * stopD) / d) + Math.trunc((dx * side) / d)
+    };
   }
 
   function applyDamage(attackerPid, target, dmg, sx, sz, heavy, ut = 'INF') {
@@ -2540,14 +2635,25 @@ const SIM = (() => {
   }
 
   function checkVictory() {
+    // 1.0.6 Đợt 4: thắng khi toàn bộ thủ đô của đối phương thất thủ.
+    // Thủ đô = CAP (gốc) hoặc ALT_CAP (dự phòng); còn giữ được (tự mình hoặc đồng minh) thì chưa thua.
+    const holdsCap = pid => S.blds.some(b => {
+      if (b.origOwner !== pid) return false;
+      const held = b.owner === pid || !isEnemy(b.owner, pid);
+      if (b.type === 'CAP') return held;
+      return b.type === 'ALT_CAP' && b.prog >= b.maxProg && held;   // dự phòng phải xong mới tính
+    });
     let alive = [];
     for (let i = 0; i < S.players.length; i++) {
       const p = S.players[i];
       if (p.eliminated) continue;
-      const hasUnit = S.units.some(u => u.owner === p.id);
-      const hasBld = S.blds.some(b => b.owner === p.id);
-      if (p.surrendered || (!hasUnit && !hasBld)) {
+      if (p.surrendered || !holdsCap(p.id)) {
         p.eliminated = true;
+        if (!p.surrendered) {
+          // Thất thủ thủ đô cuối cùng: giải tán tàn quân & công trình còn lại
+          for (const u of S.units) if (u.owner === p.id) u.hp = 0;
+          for (const b of S.blds) if (b.owner === p.id) b.hp = 0;
+        }
         S.events.push({ t: 'eliminated', pid: p.id });
       } else alive.push(p.id);
     }
@@ -2556,7 +2662,7 @@ const SIM = (() => {
     if (allFriends) {
       S.winner = alive[0];
       S.winners = alive.slice();
-      S.winReason = alive.length > 1 ? 'Liên minh đã quét sạch mọi kẻ thù!' : 'Tiêu diệt toàn bộ lực lượng đối phương!';
+      S.winReason = alive.length > 1 ? 'Liên minh đã hạ toàn bộ thủ đô đối phương!' : 'Toàn bộ thủ đô đối phương đã thất thủ!';
       return;
     }
   }
@@ -2949,7 +3055,7 @@ const NET = (() => {
 const RENDER = (() => {
   let scene, camera, renderer, dirLight;
   let terrainMesh, fogMesh, fogCanvas, fogCtx, fogTex;
-  let treeInst, rockInst, grassInst, palmInst;
+  let treeInst, rockInst, grassInst, palmInst, bushInst;
   let grassTufts = [], palmPositions = [];
   let selRings, unitBarrels;
   let unitModels = {};
@@ -2983,10 +3089,682 @@ const RENDER = (() => {
   // 1.0.6: giới hạn theo mức đồ họa (hạt tối đa, khoảng cách vẽ hạt, tracer, vòng sóng nổ)
   // Đợt 2: smoke = hệ số khói (0 = tắt), blastScale = độ lớn vụ nổ, shell = số hạt vệt đạn pháo, smokeCols = số cột khói tối đa (công trình bị phá)
   const QUALITY = {
-    low:  { maxParts: 30,  partDist: 40,  tracers: 30, rings: 4,  smoke: 0,   blastScale: 0.5,  shell: 0, smokeCols: 0 },
-    med:  { maxParts: 130, partDist: 80,  tracers: 60, rings: 8,  smoke: 1,   blastScale: 1.15, shell: 4, smokeCols: 4 },
-    high: { maxParts: 240, partDist: 130, tracers: 90, rings: 14, smoke: 1.6, blastScale: 1.4,  shell: 7, smokeCols: 8 }
+    low:  { maxParts: 30,  partDist: 40,  tracers: 30, rings: 4,  smoke: 0,   blastScale: 0.5,  shell: 0, smokeCols: 0, decals: 0 },
+    med:  { maxParts: 130, partDist: 80,  tracers: 60, rings: 8,  smoke: 1,   blastScale: 1.15, shell: 4, smokeCols: 4, decals: 28 },
+    high: { maxParts: 240, partDist: 130, tracers: 90, rings: 14, smoke: 1.6, blastScale: 1.4,  shell: 7, smokeCols: 8, decals: 48 }
   };
+
+  // ===== Đợt 3 (B1/B2): texture PBR sinh thủ tục, đa tần số, cache theo seed =====
+  const ALB_CACHE = new Map();   // seed -> { map, roughnessMap } (dùng chung mọi mức chất lượng)
+  const NRM_CACHE = new Map();   // "seed:size" -> normalMap
+  let terrainTexKey = '';
+  let waterNrmTex = null, craterTex = null, craterMesh = null, craterIdx = 0, craterSeq = 0;
+  const craterDummy = new THREE.Object3D();
+  let hudOn = false, lastFps = 0, statFrames = 0, statT = 0;
+
+  function ihash(x, z) {
+    let h = (Math.imul(x | 0, 374761393) + Math.imul(z | 0, 668265263)) | 0;
+    h = Math.imul(h ^ (h >>> 13), 1274126177);
+    h ^= h >>> 16;
+    return (h >>> 0) / 4294967296;
+  }
+  function vnoise(x, z) {
+    const xi = Math.floor(x), zi = Math.floor(z);
+    const xf = x - xi, zf = z - zi;
+    const u = xf * xf * (3 - 2 * xf), v = zf * zf * (3 - 2 * zf);
+    const a = ihash(xi, zi), b = ihash(xi + 1, zi), c = ihash(xi, zi + 1), d = ihash(xi + 1, zi + 1);
+    const ab = a + (b - a) * u, cd = c + (d - c) * u;
+    return ab + (cd - ab) * v;
+  }
+  function fbm(x, z, oct) {
+    let s = 0, amp = 0.5, f = 1, tot = 0;
+    for (let i = 0; i < oct; i++) { s += vnoise(x * f, z * f) * amp; tot += amp; amp *= 0.5; f *= 2; }
+    return s / tot;
+  }
+
+  function buildAlbedoTextures(seed) {
+    const aSize = 1024;
+    const T = CONFIG.TERRAIN;
+    const terr = SIM.S.terrain, hm = SIM.S.heightMap;
+    const H = (tx, tz) => {
+      tx = tx < 0 ? 0 : tx > MS ? MS : tx; tz = tz < 0 ? 0 : tz > MS ? MS : tz;
+      return hm[tz * (MS + 1) + tx] / 100;
+    };
+    const wetAt = (tx, tz) => tx >= 0 && tz >= 0 && tx < MS && tz < MS && terr[tz * MS + tx] === T.WATER;
+    // Bản đồ ẩm ven nước: quét 1 lần cho toàn bộ 192² ô (tránh 25 phép thử mỗi pixel)
+    const wetMap = new Uint8Array(MS * MS);
+    for (let wz0 = 0; wz0 < MS; wz0++) for (let wx0 = 0; wx0 < MS; wx0++) {
+      if (terr[wz0 * MS + wx0] === T.WATER) continue;
+      let best = 9;
+      for (let dz = -2; dz <= 2 && best > 1; dz++) for (let dx = -2; dx <= 2; dx++) {
+        const x = wx0 + dx, z = wz0 + dz;
+        if (x < 0 || z < 0 || x >= MS || z >= MS) continue;
+        if (terr[z * MS + x] === T.WATER) { const d = Math.abs(dx) + Math.abs(dz); if (d < best) best = d; }
+      }
+      wetMap[wz0 * MS + wx0] = best > 2 ? 0 : (best === 1 ? 100 : 55);
+    }
+    // Khoảng cách tới bờ trong nước (đơn vị ô) → lòng cạn màu cát, lòng sâu xanh đậm
+    const shoreD = new Float32Array(MS * MS);
+    for (let i = 0; i < MS * MS; i++) shoreD[i] = terr[i] === T.WATER ? 999 : 0;
+    for (let z = 1; z < MS; z++) for (let x = 1; x < MS; x++) {
+      const i = z * MS + x;
+      let v = shoreD[i];
+      if (shoreD[i - 1] + 1 < v) v = shoreD[i - 1] + 1;
+      if (shoreD[i - MS] + 1 < v) v = shoreD[i - MS] + 1;
+      if (shoreD[i - MS - 1] + 1.414 < v) v = shoreD[i - MS - 1] + 1.414;
+      shoreD[i] = v;
+    }
+    for (let z = MS - 2; z >= 0; z--) for (let x = MS - 2; x >= 0; x--) {
+      const i = z * MS + x;
+      let v = shoreD[i];
+      if (shoreD[i + 1] + 1 < v) v = shoreD[i + 1] + 1;
+      if (shoreD[i + MS] + 1 < v) v = shoreD[i + MS] + 1;
+      if (shoreD[i + MS + 1] + 1.414 < v) v = shoreD[i + MS + 1] + 1.414;
+      shoreD[i] = v;
+    }
+    // Nhiễu mảng lớn 256² (lấy mẫu song tuyến thay vì fbm từng pixel)
+    const pn = new Float32Array(256 * 256);
+    for (let ny = 0; ny < 256; ny++) for (let nx = 0; nx < 256; nx++) pn[ny * 256 + nx] = fbm((nx / 256) * MS * 0.19 + 3.3, (ny / 256) * MS * 0.19 + 8.1, 3);
+    const samplePn = (fx, fz) => {
+      const x = fx * 256 / MS, y = fz * 256 / MS;
+      const xi = Math.min(255, x | 0), yi = Math.min(255, y | 0);
+      const xf = x - xi, yf = y - yi;
+      const x1 = xi < 255 ? xi + 1 : 255, y1 = yi < 255 ? yi + 1 : 255;
+      const a = pn[yi * 256 + xi], b = pn[yi * 256 + x1], c = pn[y1 * 256 + xi], d2 = pn[y1 * 256 + x1];
+      const ab = a + (b - a) * xf, cd = c + (d2 - c) * xf;
+      return ab + (cd - ab) * yf;
+    };
+    // Độ cao & dốc theo ô (tiền tính) — albedo chỉ tra bảng
+    const hT = new Float32Array(MS * MS), sT = new Float32Array(MS * MS);
+    for (let tz = 0; tz < MS; tz++) for (let tx = 0; tx < MS; tx++) {
+      hT[tz * MS + tx] = H(tx, tz);
+      sT[tz * MS + tx] = Math.max(Math.abs(H(tx + 1, tz) - H(tx - 1, tz)), Math.abs(H(tx, tz + 1) - H(tx, tz - 1))) * 0.5;
+    }
+    const cA = document.createElement('canvas'); cA.width = cA.height = aSize;
+    const ctxA = cA.getContext('2d');
+    const imgA = ctxA.createImageData(aSize, aSize);
+    const d = imgA.data;
+    const cR = document.createElement('canvas'); cR.width = cR.height = 256;
+    const ctxR = cR.getContext('2d');
+    const imgR = ctxR.createImageData(256, 256);
+    const dR = imgR.data;
+    const tileAt = (x, z) => {
+      const ix = x < 0 ? 0 : x > MS - 1 ? MS - 1 : x | 0;
+      const iz = z < 0 ? 0 : z > MS - 1 ? MS - 1 : z | 0;
+      return terr[iz * MS + ix];
+    };
+    const RGB = [0, 0, 0];
+    // Bảng màu ấm kiểu AoE + chi tiết vật liệu (cỏ, sỏi, gợn cát, vân đá, lá rụng)
+    const tileRGB = (tile, fxp, fzp, n1, n2, hw, sl, wet, px, py, sd) => {
+      let r, g, b;
+      if (tile === T.GRASS) {
+        const lush = n2 * 0.6 + n1 * 0.4;
+        r = 102 + 44 * lush; g = 142 + 46 * lush; b = 52 + 20 * lush;
+        if (n2 > 0.58) { const k = Math.min(0.6, (n2 - 0.58) * 2.4); r += (180 - r) * k; g += (158 - g) * k; b += (98 - b) * k; }
+        if (n2 > 0.70) { const k = Math.min(0.75, (n2 - 0.70) * 3.2); r += (126 - r) * k; g += (94 - g) * k; b += (60 - b) * k; }
+      } else if (tile === T.SAND) {
+        const w = n1 * 0.5 + n2 * 0.2;
+        r = 222 + (190 - 222) * w; g = 202 + (162 - 202) * w; b = 142 + (106 - 142) * w;
+      } else if (tile === T.FORD) {
+        r = 150 - 28 * n1; g = 132 - 24 * n1; b = 90 - 16 * n1;
+      } else if (tile === T.FOREST) {
+        r = 50 + 18 * n2 + 9 * n1; g = 92 + 22 * n2 + 10 * n1; b = 38 + 11 * n2 + 5 * n1;
+      } else if (tile === T.HILL) {
+        const t = Math.min(1, Math.max(0, (hw - 0.35) / 0.9));
+        const band = 0.5 + 0.5 * Math.sin(hw * 14.0 + n1 * 3.0);
+        r = 104 + 44 * t + 8 * band; g = 98 + 44 * t + 8 * band; b = 86 + 42 * t + 7 * band;
+        const moss = Math.min(0.62, Math.max(0, (n1 - 0.42) * 1.5 + (n2 - 0.5) * 0.8));
+        r += (94 - r) * moss; g += (106 - g) * moss; b += (60 - b) * moss;
+      } else if (tile === T.WATER) {
+        const t = Math.min(1, n2 * 1.2);
+        r = 30 - 12 * t; g = 62 - 22 * t; b = 76 - 20 * t;
+        if (sd < 3.2) {
+          const k = Math.min(0.85, (3.2 - sd) / 3.2) * (0.7 + 0.3 * n1);
+          r += (124 - r) * k; g += (136 - g) * k; b += (100 - b) * k;
+        }
+      } else {
+        const k = n2 * 0.8;
+        r = 94 + 30 * k; g = 132 + 20 * k; b = 58 + 12 * k;
+        if (n2 > 0.60) { const k2 = Math.min(0.55, (n2 - 0.60) * 2.0); r += (174 - r) * k2; g += (152 - g) * k2; b += (90 - b) * k2; }
+        if (n2 > 0.70) { const k3 = Math.min(0.75, (n2 - 0.70) * 3.2); r += (124 - r) * k3; g += (92 - g) * k3; b += (58 - b) * k3; }
+        const sp = ihash(px * 7 + 13, py * 5 + 3);
+        if (sp > 0.986) { r += (120 - r) * 0.6; g += (98 - g) * 0.6; b += (64 - b) * 0.6; }
+      }
+      if (sl > 0.16 && tile !== T.WATER) {
+        const t = Math.min(0.7, (sl - 0.16) * 2.4);
+        r += (126 - r) * t; g += (120 - g) * t; b += (110 - b) * t;
+      }
+      if (wet > 0 && tile !== T.WATER) { const t = 0.55 * (wet / 100) * 1.45; r += (104 - r) * t; g += (88 - g) * t; b += (58 - b) * t; }
+      const sp2 = ihash(px * 3 + 7, py * 11 + 5);
+      if (tile === T.GRASS || tile === T.PLAINS) {
+        if (sp2 > 0.972) { r -= 16; g -= 12; b -= 4; }
+        else if (sp2 < 0.008) { r += 34; g += 26; b += 8; }
+        else if (sp2 > 0.995) { r = 236; g = 230; b = 168; }
+      } else if (tile === T.SAND) {
+        const rip = Math.sin(fxp * 6.8 + fzp * 3.2 + n1 * 5.2);
+        const mulS = 1 + 0.035 * rip;
+        r *= mulS; g *= mulS; b *= mulS;
+        if (sp2 > 0.992) { r += 14; g += 12; b += 8; }
+      } else if (tile === T.HILL) {
+        const cr = Math.abs(Math.sin(fxp * 2.3 + fzp * 1.6 + n2 * 4.2));
+        if (cr < 0.028) { r -= 24; g -= 24; b -= 22; }
+        if (sp2 > 0.985) { r += 20; g += 19; b += 17; }
+      } else if (tile === T.FOREST) {
+        if (sp2 > 0.978) { r += (118 - r) * 0.55; g += (92 - g) * 0.55; b += (58 - b) * 0.55; }
+      }
+      if (wet === 100 && tile !== T.WATER) {
+        const f2 = ihash(px * 5 + 17, py * 7 + 3);
+        const lace = 0.5 + 0.5 * Math.sin(fxp * 5.3 + fzp * 4.1 + n1 * 8.0);
+        if (f2 + lace * 0.3 > 0.84) {
+          const k = Math.min(0.3, (f2 + lace * 0.3 - 0.84) * 1.5);
+          r += (226 - r) * k; g += (232 - g) * k; b += (226 - b) * k;
+        }
+      }
+      RGB[0] = r; RGB[1] = g; RGB[2] = b;
+      return RGB;
+    };
+    for (let py = 0; py < aSize; py++) {
+      const tz = Math.min(MS - 1, (py * MS / aSize) | 0);
+      const fzp = py * MS / aSize;
+      for (let px = 0; px < aSize; px++) {
+        const tx = Math.min(MS - 1, (px * MS / aSize) | 0);
+        const fxp = px * MS / aSize;
+        const n1 = vnoise(fxp * 3.1 + 11.7, fzp * 3.1 + 5.3);
+        const n2 = samplePn(fxp, fzp);
+        const n3 = vnoise(fxp * 3.7 + 41.2, fzp * 3.7 + 17.6);
+        const hw = hT[tz * MS + tx];
+        const sl = sT[tz * MS + tx];
+        const wet = wetMap[tz * MS + tx];
+        // Lấy mẫu ô ở toạ độ bị nhiễu hoá → viền loang, không còn đường thẳng
+        const wfx = fxp + (n1 - 0.5) * 0.9;
+        const wfz = fzp + (n3 - 0.5) * 0.9;
+        const sd = shoreD[tz * MS + tx];
+        const tA = tileAt(wfx, wfz);
+        let c = tileRGB(tA, fxp, fzp, n1, n2, hw, sl, wet, px, py, sd);
+        let r = c[0], g = c[1], b = c[2];
+        if (tA !== T.WATER) {
+          const lx = wfx - Math.floor(wfx), lz = wfz - Math.floor(wfz);
+          const e = Math.min(lx, 1 - lx, lz, 1 - lz);
+          const edgeT = 0.24 + 0.16 * n1;
+          if (e < edgeT) {
+            let tB;
+            if (lx < lz && lx < 1 - lz) tB = tileAt(wfx - 1, wfz);
+            else if (1 - lx < lz && 1 - lx < 1 - lz) tB = tileAt(wfx + 1, wfz);
+            else if (lz < 1 - lz) tB = tileAt(wfx, wfz - 1);
+            else tB = tileAt(wfx, wfz + 1);
+            if (tB !== tA && tB !== T.WATER) {
+              const cB = tileRGB(tB, fxp, fzp, n1, n2, hw, sl, wet, px, py, sd);
+              const f = 0.55 * (1 - e / edgeT) * (0.55 + 0.45 * n3);
+              r += (cB[0] - r) * f; g += (cB[1] - g) * f; b += (cB[2] - b) * f;
+            }
+          }
+        }
+        let mul = 0.9 + 0.2 * n1;
+        r *= mul; g *= mul; b *= mul;
+        const o = (py * aSize + px) * 4;
+        d[o] = r < 0 ? 0 : r > 255 ? 255 : r;
+        d[o + 1] = g < 0 ? 0 : g > 255 ? 255 : g;
+        d[o + 2] = b < 0 ? 0 : b > 255 ? 255 : b;
+        d[o + 3] = 255;
+        if (((px | py) & 3) === 0) {
+          let rough = 0.93 - sl * 0.25;
+          if (tA === T.WATER) rough = 0.35;
+          else if (wet) rough = 0.6;
+          else if (tA === T.SAND) rough = 0.82;
+          const ro = (((px >> 2) + (py >> 2) * 256) * 4);
+          const q255 = rough * 255 | 0;
+          dR[ro] = dR[ro + 1] = dR[ro + 2] = q255; dR[ro + 3] = 255;
+        }
+      }
+    }
+    ctxA.putImageData(imgA, 0, 0);
+    ctxR.putImageData(imgR, 0, 0);
+    const map = new THREE.CanvasTexture(cA);
+    map.wrapS = map.wrapT = THREE.ClampToEdgeWrapping;
+    map.anisotropy = quality === 'high' ? Math.min(8, renderer.capabilities.getMaxAnisotropy()) : 2;
+    const rmap = new THREE.CanvasTexture(cR);
+    rmap.wrapS = rmap.wrapT = THREE.ClampToEdgeWrapping;
+    return { map, roughnessMap: rmap };
+  }
+
+  // Normal map từ địa hình + nhiễu chi tiết (chỉ phụ thuộc seed/kích thước)
+  function buildNormalTexture(seed, nSize) {
+    const terr = SIM.S.terrain, hm = SIM.S.heightMap;
+    const H = (tx, tz) => {
+      tx = tx < 0 ? 0 : tx > MS ? MS : tx; tz = tz < 0 ? 0 : tz > MS ? MS : tz;
+      return hm[tz * (MS + 1) + tx] / 100;
+    };
+    const hf = new Float32Array(nSize * nSize);
+    for (let py = 0; py < nSize; py++) {
+      const tz = (py * MS / nSize) | 0;
+      for (let px = 0; px < nSize; px++) {
+        const tx = (px * MS / nSize) | 0;
+        hf[py * nSize + px] = H(tx, tz) * 0.8 + fbm(px * 0.6 + 1.7, py * 0.6 + 9.2, 4) * 0.2 + fbm(px * 0.08 + 4.4, py * 0.08 + 2.2, 2) * 0.1;
+      }
+    }
+    const cN = document.createElement('canvas'); cN.width = cN.height = nSize;
+    const ctxN = cN.getContext('2d');
+    const imgN = ctxN.createImageData(nSize, nSize);
+    const dn = imgN.data;
+    for (let py = 0; py < nSize; py++) {
+      const y0 = py > 0 ? py - 1 : py, y1 = py < nSize - 1 ? py + 1 : py;
+      for (let px = 0; px < nSize; px++) {
+        const x0 = px > 0 ? px - 1 : px, x1 = px < nSize - 1 ? px + 1 : px;
+        const gx = (hf[py * nSize + x1] - hf[py * nSize + x0]) * 2.6;
+        const gz = (hf[y1 * nSize + px] - hf[y0 * nSize + px]) * 2.6;
+        const inv = 1 / Math.sqrt(gx * gx + gz * gz + 1);
+        const o = (py * nSize + px) * 4;
+        dn[o] = (-gx * inv * 0.5 + 0.5) * 255;
+        dn[o + 1] = (-gz * inv * 0.5 + 0.5) * 255;
+        dn[o + 2] = (inv * 0.5 + 0.5) * 255;
+        dn[o + 3] = 255;
+      }
+    }
+    ctxN.putImageData(imgN, 0, 0);
+    const nmap = new THREE.CanvasTexture(cN);
+    nmap.wrapS = nmap.wrapT = THREE.ClampToEdgeWrapping;
+    return nmap;
+  }
+
+  // Albedo+roughness dùng chung mọi mức; normal map theo mức (512/1024)
+  function buildTerrainTextures() {
+    const seed = SIM.S.seed >>> 0;
+    const nSize = quality === 'high' ? 1024 : 512;
+    let alb = ALB_CACHE.get(seed);
+    if (!alb) {
+      alb = buildAlbedoTextures(seed);
+      ALB_CACHE.set(seed, alb);
+      if (ALB_CACHE.size > 2) {
+        const old = ALB_CACHE.keys().next().value;
+        if (old !== seed) {
+          const s = ALB_CACHE.get(old);
+          s.map.dispose(); s.roughnessMap.dispose();
+          ALB_CACHE.delete(old);
+        }
+      }
+    }
+    const nKey = seed + ':' + nSize;
+    let nrm = NRM_CACHE.get(nKey);
+    if (!nrm) {
+      nrm = buildNormalTexture(seed, nSize);
+      NRM_CACHE.set(nKey, nrm);
+      if (NRM_CACHE.size > 3) {
+        const old = NRM_CACHE.keys().next().value;
+        if (old !== nKey) { NRM_CACHE.get(old).dispose(); NRM_CACHE.delete(old); }
+      }
+    }
+    terrainTexKey = nKey;
+    return { map: alb.map, normalMap: nrm, roughnessMap: alb.roughnessMap };
+  }
+
+  function setTerrainMaterial(useTex) {
+    if (!terrainMesh) return;
+    const mat = terrainMesh.material;
+    if (useTex) {
+      const set = buildTerrainTextures();
+      mat.map = set.map;
+      mat.normalMap = set.normalMap;
+      mat.roughnessMap = set.roughnessMap;
+      mat.roughness = 1.0; mat.metalness = 0.02;
+      mat.normalScale.set(0.9, 0.9);
+      if (!mat.userData.detailPatched) { patchTerrainDetail(mat); mat.userData.detailPatched = true; }
+      mat.vertexColors = false; mat.flatShading = false;
+    } else {
+      mat.map = null; mat.normalMap = null; mat.roughnessMap = null;
+      mat.roughness = 0.92; mat.metalness = 0;
+      mat.vertexColors = true; mat.flatShading = true;
+    }
+    mat.needsUpdate = true;
+  }
+
+  // Nước: normal map cuộn (sóng sin chu kỳ nguyên → tile mượt)
+  function buildWaterNormalTexture() {
+    const sz = 256;
+    const hf = new Float32Array(sz * sz);
+    const waves = [];
+    const wdir = [[2, 1], [1, 2], [-1, 2], [2, -1], [3, 2], [-2, 3], [1, -3]];
+    for (let k = 0; k < wdir.length; k++) waves.push({ fx: wdir[k][0], fy: wdir[k][1], ph: ihash(k, 7) * 6.283, amp: 0.55 / (1 + k * 0.42) });
+    for (let y = 0; y < sz; y++) for (let x = 0; x < sz; x++) {
+      let h = 0;
+      for (let k = 0; k < waves.length; k++) { const w = waves[k]; h += Math.sin(((x / sz) * w.fx + (y / sz) * w.fy) * 6.283 + w.ph) * w.amp; }
+      hf[y * sz + x] = h;
+    }
+    const c = document.createElement('canvas'); c.width = c.height = sz;
+    const g = c.getContext('2d');
+    const img = g.createImageData(sz, sz);
+    const dd = img.data;
+    for (let y = 0; y < sz; y++) {
+      const y0 = (y + sz - 1) % sz, y1 = (y + 1) % sz;
+      for (let x = 0; x < sz; x++) {
+        const x0 = (x + sz - 1) % sz, x1 = (x + 1) % sz;
+        const gx = (hf[y * sz + x1] - hf[y * sz + x0]) * 0.9;
+        const gz = (hf[y1 * sz + x] - hf[y0 * sz + x]) * 0.9;
+        const inv = 1 / Math.sqrt(gx * gx + gz * gz + 1);
+        const o = (y * sz + x) * 4;
+        dd[o] = (-gx * inv * 0.5 + 0.5) * 255;
+        dd[o + 1] = (-gz * inv * 0.5 + 0.5) * 255;
+        dd[o + 2] = (inv * 0.5 + 0.5) * 255;
+        dd[o + 3] = 255;
+      }
+    }
+    g.putImageData(img, 0, 0);
+    const t = new THREE.CanvasTexture(c);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.repeat.set(18, 18);
+    t.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
+    return t;
+  }
+
+  // ===== Texture quân lính: 1 bản "kim loại mòn" dùng chung, chiếu cục bộ theo từng instance =====
+  let unitDetailTex = null;
+  const unitDetailAmt = { value: 1 };
+  function buildUnitDetailTexture() {
+    if (unitDetailTex) return unitDetailTex;
+    const sz = 256;
+    const c = document.createElement('canvas'); c.width = c.height = sz;
+    const g = c.getContext('2d');
+    const img = g.createImageData(sz, sz);
+    const dd = img.data;
+    const wn = (x, y, per) => {
+      const xi = Math.floor(x), yi = Math.floor(y);
+      const fx = x - xi, fy = y - yi;
+      const sx = fx * fx * (3 - 2 * fx), sy = fy * fy * (3 - 2 * fy);
+      const h = (a, b) => { const v = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return v - Math.floor(v); };
+      const i0 = ((xi % per) + per) % per, i1 = (i0 + 1) % per;
+      const j0 = ((yi % per) + per) % per, j1 = (j0 + 1) % per;
+      const a = h(i0, j0), b = h(i1, j0), cc = h(i0, j1), d = h(i1, j1);
+      return (a + (b - a) * sx) * (1 - sy) + (cc + (d - cc) * sx) * sy;
+    };
+    for (let y = 0; y < sz; y++) for (let x = 0; x < sz; x++) {
+      const u = x / sz * 6, v = y / sz * 6;
+      const grain = 0.55 * wn(u * 4, v * 4, 24) + 0.45 * wn(u * 9, v * 9, 54);
+      const blotch = wn(u * 0.9 + 2.3, v * 0.9 + 5.1, 6);
+      const rust = wn(u * 2.6 + 3, v * 2.6 + 1, 16);
+      let val = 0.80 + (grain - 0.5) * 0.26;
+      val *= 0.86 + blotch * 0.22;
+      if (rust > 0.70) val *= 0.92 - (rust - 0.70) * 0.4;
+      const spf = Math.abs(Math.sin(x * 91.7 + y * 47.3) * 43758.5453) % 1;
+      if (spf > 0.994) val *= 0.6;
+      else if (spf < 0.006) val = Math.min(1.06, val + 0.16);
+      const q = Math.max(0, Math.min(255, val * 255));
+      const o = (y * sz + x) * 4;
+      dd[o] = dd[o + 1] = dd[o + 2] = q; dd[o + 3] = 255;
+    }
+    g.putImageData(img, 0, 0);
+    // Vết xước ngẫu nhiên, vẽ lặp 9 vị trí để texture liền mạch
+    g.lineCap = 'round';
+    const rh = (k) => { const v = Math.sin(k * 12.9898 + 4.1) * 43758.5453; return v - Math.floor(v); };
+    for (let k = 0; k < 140; k++) {
+      const x0 = rh(k * 5 + 1) * sz, y0 = rh(k * 5 + 2) * sz;
+      const ang = rh(k * 5 + 3) * Math.PI * 2, len = 3 + rh(k * 5 + 4) * 18;
+      const x1 = x0 + Math.cos(ang) * len, y1 = y0 + Math.sin(ang) * len;
+      g.strokeStyle = rh(k * 3 + 7) < 0.6 ? 'rgba(255,255,255,0.14)' : 'rgba(18,16,12,0.16)';
+      g.lineWidth = rh(k * 3 + 8) < 0.85 ? 1 : 1.6;
+      for (let ox = -sz; ox <= sz; ox += sz) for (let oy = -sz; oy <= sz; oy += sz) {
+        g.beginPath(); g.moveTo(x0 + ox, y0 + oy); g.lineTo(x1 + ox, y1 + oy); g.stroke();
+      }
+    }
+    unitDetailTex = new THREE.CanvasTexture(c);
+    unitDetailTex.wrapS = unitDetailTex.wrapT = THREE.RepeatWrapping;
+    unitDetailTex.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
+    return unitDetailTex;
+  }
+  function patchUnitMaterial(mat) {
+    const tex = buildUnitDetailTexture();
+    mat.onBeforeCompile = (sh) => {
+      sh.uniforms.uUnitTex = { value: tex };
+      sh.uniforms.uUnitAmt = unitDetailAmt;      sh.vertexShader = 'attribute float aGlass;\nvarying float vGlass;\nvarying vec3 vUnitP;\nvarying vec3 vUnitW;\n' + sh.vertexShader.replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+  vGlass = aGlass;
+#ifdef USE_INSTANCING
+  vUnitP = position + instanceMatrix[3].xyz * 0.31;
+  vUnitW = (modelMatrix * instanceMatrix * vec4(position, 1.0)).xyz;
+#else
+  vUnitP = position;
+  vUnitW = (modelMatrix * vec4(position, 1.0)).xyz;
+#endif`
+      );
+      sh.fragmentShader = 'uniform sampler2D uUnitTex;\nuniform float uUnitAmt;\nvarying float vGlass;\nvarying vec3 vUnitP;\nvarying vec3 vUnitW;\n' + sh.fragmentShader.replace(
+        '#include <normal_fragment_maps>',
+        `#include <normal_fragment_maps>
+  {
+    vec3 vd = normalize(cameraPosition - vUnitW);
+    float fres = pow(1.0 - clamp(dot(normal, vd), 0.0, 1.0), 2.0);
+    if (uUnitAmt > 0.001) {
+      vec3 bw = abs(normalize(normal));
+      vec3 sp = vUnitP * 2.3;
+      float dt = (texture2D(uUnitTex, sp.zy).r * bw.x + texture2D(uUnitTex, sp.xz).r * bw.y + texture2D(uUnitTex, sp.xy).r * bw.z) / max(0.001, bw.x + bw.y + bw.z);
+      diffuseColor.rgb *= mix(1.0, 0.70 + dt * 0.46, uUnitAmt);
+      diffuseColor.rgb += vec3(0.95, 0.96, 0.92) * max(0.0, dt - 0.84) * 0.55 * uUnitAmt;
+      diffuseColor.rgb *= 1.0 - (1.0 - dt) * 0.12 * uUnitAmt * (1.0 - abs(normal.y));
+      diffuseColor.rgb *= 1.0 - (1.0 - smoothstep(0.02, 0.42, vUnitP.y)) * 0.16 * uUnitAmt;
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114))), 0.10 * uUnitAmt);
+    }
+    diffuseColor.rgb += vec3(0.10, 0.11, 0.10) * fres * uUnitAmt * 0.6;
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.42, 0.62, 0.80), vGlass * (0.32 + fres * 0.45));
+  }`
+      );
+    };
+    mat.customProgramCacheKey = () => 'baUnitDetail';
+  }
+  // ===== 1.0.6 Đợt 5 — Bề mặt công trình: bê tông ấm + vệt nước + mạch vữa + nứt (dùng chung 512, cache) =====
+  let bldWearTex = null;
+  const bldDetailAmt = { value: 1 };
+  function buildBldWearTexture() {
+    if (bldWearTex) return bldWearTex;
+    const sz = 512;
+    const cv = document.createElement('canvas'); cv.width = cv.height = sz;
+    const g = cv.getContext('2d');
+    const img = g.createImageData(sz, sz);
+    const dd = img.data;
+    const hh = (a, b) => { const v = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return v - Math.floor(v); };
+    const bwn = (x, y, px, py) => {
+      const xi = Math.floor(x), yi = Math.floor(y);
+      const xf = x - xi, yf = y - yi;
+      const u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf);
+      const i0 = ((xi % px) + px) % px, i1 = (i0 + 1) % px;
+      const j0 = ((yi % py) + py) % py, j1 = (j0 + 1) % py;
+      const a = hh(i0, j0), b = hh(i1, j0), c1 = hh(i0, j1), d1 = hh(i1, j1);
+      return (a + (b - a) * u) * (1 - v) + (c1 + (d1 - c1) * u) * v;
+    };
+    for (let y = 0; y < sz; y++) for (let x = 0; x < sz; x++) {
+      const u = x / sz, v = y / sz;
+      let base = 0.88;
+      base += (bwn(u * 24, v * 24, 24, 24) - 0.5) * 0.10;
+      base += (bwn(u * 64, v * 64, 64, 64) - 0.5) * 0.07;
+      base += (bwn(u * 6 + 4.7, v * 6 + 9.2, 6, 6) - 0.5) * 0.11;
+      const streak = bwn(u * 26 + 3.1, v * 2.0 + 7.7, 26, 2);
+      if (streak > 0.52) base -= (streak - 0.52) * 0.55;
+      const rust = bwn(u * 9 + 11, v * 9 + 5, 9, 9);
+      if (rust > 0.78) base *= 0.94 - (rust - 0.78) * 0.5;
+      const spf = hh(x, y);
+      if (spf > 0.997) base *= 0.62; else if (spf < 0.003) base = Math.min(1.05, base + 0.14);
+      const q = Math.max(0, Math.min(255, base * 255));
+      const o = (y * sz + x) * 4;
+      dd[o] = dd[o + 1] = dd[o + 2] = q; dd[o + 3] = 255;
+    }
+    g.putImageData(img, 0, 0);
+    // Mạch vữa ngang (tấm bê tông) — lặp kín theo mép texture
+    for (let k = 0; k < 4; k++) {
+      const yy = (k + 0.5) * sz / 4;
+      g.strokeStyle = 'rgba(30,28,24,0.30)'; g.lineWidth = 2;
+      g.beginPath(); g.moveTo(0, yy); g.lineTo(sz, yy); g.stroke();
+      g.strokeStyle = 'rgba(255,255,255,0.10)'; g.lineWidth = 1;
+      g.beginPath(); g.moveTo(0, yy + 2); g.lineTo(sz, yy + 2); g.stroke();
+    }
+    // Vết nứt ngẫu nhiên, vẽ lặp 9 vị trí để liền mạch
+    g.lineCap = 'round';
+    const rh = (k2) => { const v2 = Math.sin(k2 * 12.9898 + 4.1) * 43758.5453; return v2 - Math.floor(v2); };
+    for (let k = 0; k < 7; k++) {
+      let x = rh(k * 7 + 1) * sz, y = rh(k * 7 + 2) * sz;
+      let a = Math.PI / 2 + (rh(k * 7 + 3) - 0.5) * 1.2;
+      const pts = [[x, y]];
+      for (let s = 0; s < 9; s++) {
+        a += (rh(k * 90 + s) - 0.5) * 0.8;
+        x += Math.cos(a) * (7 + rh(k * 31 + s) * 9);
+        y += Math.sin(a) * (7 + rh(k * 37 + s) * 9);
+        pts.push([x, y]);
+      }
+      for (let ox = -sz; ox <= sz; ox += sz) for (let oy = -sz; oy <= sz; oy += sz) {
+        g.strokeStyle = 'rgba(18,16,12,0.42)'; g.lineWidth = 1.2;
+        g.beginPath(); g.moveTo(pts[0][0] + ox, pts[0][1] + oy);
+        for (let i = 1; i < pts.length; i++) g.lineTo(pts[i][0] + ox, pts[i][1] + oy);
+        g.stroke();
+      }
+    }
+    bldWearTex = new THREE.CanvasTexture(cv);
+    bldWearTex.wrapS = bldWearTex.wrapT = THREE.RepeatWrapping;
+    bldWearTex.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
+    return bldWearTex;
+  }
+  // mode: 0 = bê tông/kim loại, 1 = kính (thân), 2 = dải cửa sổ phát sáng (chỉ phản chiếu trời)
+  function patchBldMaterial(mat, mode) {
+    const tex = buildBldWearTexture();
+    mat.onBeforeCompile = (sh) => {
+      sh.uniforms.uBldTex = { value: tex };
+      sh.uniforms.uBldAmt = bldDetailAmt;
+      sh.uniforms.uBldGlass = { value: mode };
+      sh.uniforms.uSkyTop = { value: new THREE.Color(0x3d7cb4) };
+      sh.uniforms.uSkyHor = { value: new THREE.Color(0x93b7c8) };
+      sh.vertexShader = 'varying vec3 vBldW;\nvarying vec3 vBldN;\n' + sh.vertexShader.replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+  vec4 bwP = vec4(transformed, 1.0);
+#ifdef USE_INSTANCING
+  bwP = instanceMatrix * bwP;
+#endif
+  vBldW = (modelMatrix * bwP).xyz;
+  vBldN = normalize(mat3(modelMatrix) * objectNormal);`
+      );
+      sh.fragmentShader = 'uniform sampler2D uBldTex;\nuniform float uBldAmt;\nuniform float uBldGlass;\nuniform vec3 uSkyTop;\nuniform vec3 uSkyHor;\nvarying vec3 vBldW;\nvarying vec3 vBldN;\n' + sh.fragmentShader.replace(
+        '#include <normal_fragment_maps>',
+        `#include <normal_fragment_maps>
+  {
+    vec3 vdw = normalize(cameraPosition - vBldW);
+    float fresB = pow(1.0 - clamp(dot(normal, vdw), 0.0, 1.0), 2.5);
+    vec3 wn = normalize(vBldN);
+    if (uBldAmt > 0.001 && uBldGlass < 1.5) {
+      vec3 ab = pow(abs(wn), vec3(3.0));
+      vec3 wp = vBldW * 0.55;
+      float dt = (texture2D(uBldTex, wp.zy).r * ab.x + texture2D(uBldTex, wp.xz).r * ab.y + texture2D(uBldTex, wp.xy).r * ab.z) / max(0.001, ab.x + ab.y + ab.z);
+      vec3 wp2 = wp * 3.3;
+      float dg = (texture2D(uBldTex, wp2.zy).r * ab.x + texture2D(uBldTex, wp2.xz).r * ab.y + texture2D(uBldTex, wp2.xy).r * ab.z) / max(0.001, ab.x + ab.y + ab.z);
+      dt = dt * 0.62 + dg * 0.38;
+      float down = smoothstep(0.2, 0.9, -wn.y);
+      diffuseColor.rgb *= mix(1.0, 0.55 + dt * 0.48, uBldAmt);
+      diffuseColor.rgb *= 1.0 - down * 0.3 * uBldAmt;
+      diffuseColor.rgb += vec3(0.92, 0.92, 0.88) * max(0.0, dt - 0.86) * 0.55 * uBldAmt;
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114))), 0.14 * uBldAmt);
+    }
+    float gm = uBldGlass > 1.5 ? (0.10 + fresB * 0.40) : (uBldGlass > 0.5 ? (0.30 + fresB * 0.55) : 0.0);
+    if (gm > 0.001) {
+      vec3 skyc = mix(uSkyHor, uSkyTop, clamp(wn.y * 0.5 + 0.5, 0.0, 1.0));
+      diffuseColor.rgb = mix(diffuseColor.rgb, skyc, gm);
+    }
+  }`
+      );
+    };
+    mat.customProgramCacheKey = () => 'baBld' + mode;
+  }
+  // Texture chi tiết xám 256 lặp lại (2–3 lớp noise) chèn qua shader: địa hình gần vẫn có hạt, không mờ
+  let detailTex = null;
+  function buildDetailTexture() {
+    if (detailTex) return detailTex;
+    const sz = 256;
+    const wn = (x, y, per) => {
+      const xi = Math.floor(x), yi = Math.floor(y);
+      const xf = x - xi, yf = y - yi;
+      const u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf);
+      const w = (ix, iy) => ihash(((ix % per) + per) % per, ((iy % per) + per) % per);
+      const a = w(xi, yi), b = w(xi + 1, yi), cc = w(xi, yi + 1), dd = w(xi + 1, yi + 1);
+      const ab = a + (b - a) * u, cd = cc + (dd - cc) * u;
+      return ab + (cd - ab) * v;
+    };
+    const c = document.createElement('canvas'); c.width = c.height = sz;
+    const g = c.getContext('2d');
+    const img = g.createImageData(sz, sz);
+    const dd = img.data;
+    for (let y = 0; y < sz; y++) for (let x = 0; x < sz; x++) {
+      const u = x / sz * 8, v = y / sz * 8;
+      let f = 0.5 * wn(u, v, 8) + 0.3 * wn(u * 2, v * 2, 16) + 0.2 * wn(u * 4, v * 4, 32);
+      f = 0.5 + (f - 0.5) * 1.35;
+      const q = Math.max(0, Math.min(255, 40 + f * 190));
+      const o = (y * sz + x) * 4;
+      dd[o] = dd[o + 1] = dd[o + 2] = q; dd[o + 3] = 255;
+    }
+    g.putImageData(img, 0, 0);
+    detailTex = new THREE.CanvasTexture(c);
+    detailTex.wrapS = detailTex.wrapT = THREE.RepeatWrapping;
+    detailTex.anisotropy = quality === 'high' ? Math.min(4, renderer.capabilities.getMaxAnisotropy()) : 2;
+    return detailTex;
+  }
+  function patchTerrainDetail(mat) {
+    const tex = buildDetailTexture();
+    mat.onBeforeCompile = (sh) => {
+      sh.uniforms.detailMap = { value: tex };
+      sh.fragmentShader = 'uniform sampler2D detailMap;\n' + sh.fragmentShader.replace(
+        '#include <map_fragment>',
+        '#include <map_fragment>\n#ifdef USE_MAP\n  float dtn = texture2D(detailMap, vUv * 44.0).r;\n  diffuseColor.rgb *= 0.83 + dtn * 0.34;\n#endif'
+      );
+    };
+    mat.customProgramCacheKey = () => 'baTerrainDetail';
+  }
+
+  function makeCraterTexture() {
+    const c = document.createElement('canvas'); c.width = c.height = 128;
+    const g = c.getContext('2d');
+    const grd = g.createRadialGradient(64, 64, 4, 64, 64, 62);
+    grd.addColorStop(0, 'rgba(18,14,10,0.92)');
+    grd.addColorStop(0.55, 'rgba(30,24,17,0.72)');
+    grd.addColorStop(0.82, 'rgba(58,48,34,0.38)');
+    grd.addColorStop(1, 'rgba(70,60,44,0)');
+    g.fillStyle = grd; g.fillRect(0, 0, 128, 128);
+    g.globalAlpha = 0.35; g.fillStyle = '#2b241b';
+    for (let i = 0; i < 40; i++) {
+      const a = ihash(i, 3) * 6.283, r = 30 + ihash(i, 9) * 32;
+      g.beginPath(); g.arc(64 + Math.cos(a) * r, 64 + Math.sin(a) * r, 1 + ihash(i, 5) * 2.4, 0, 6.283); g.fill();
+    }
+    g.globalAlpha = 1;
+    return new THREE.CanvasTexture(c);
+  }
+
+  function addCrater(wx, wz, big) {
+    if (!craterMesh || quality === 'low') return;
+    const maxC = Math.max(1, QUALITY[quality].decals);
+    const idx = craterIdx % maxC;
+    const s = (big ? 3.1 : 1.7) * (0.85 + ihash(craterSeq, 17) * 0.4);
+    craterDummy.position.set(wx, sampleHeight(wx, wz) + 0.05, wz);
+    craterDummy.rotation.set(0, ihash(craterSeq, 23) * 6.283, 0);
+    craterDummy.scale.set(s, 1, s);
+    craterDummy.updateMatrix();
+    craterMesh.setMatrixAt(idx, craterDummy.matrix);
+    craterMesh.instanceMatrix.needsUpdate = true;
+    craterIdx = idx + 1;
+    if (craterMesh.count < maxC) craterMesh.count = Math.min(craterIdx, maxC);
+    craterSeq++;
+  }
+
+  function toggleStats() {
+    hudOn = !hudOn;
+    const el = document.getElementById('perfHud');
+    if (el) el.style.display = hudOn ? 'block' : 'none';
+    if (hudOn) { statFrames = 0; statT = performance.now(); }
+  }
+
+  function getDebug() {
+    return {
+      quality,
+      terrainTex: !!(terrainMesh && terrainMesh.material.map),
+      terrainNormal: !!(terrainMesh && terrainMesh.material.normalMap),
+      waterNormal: !!(waterMesh && waterMesh.material.uniforms && waterMesh.material.uniforms.uNrm),
+      craters: craterMesh ? craterMesh.count : -1,
+      fps: lastFps,
+      calls: renderer ? renderer.info.render.calls : 0,
+      tris: renderer ? renderer.info.render.triangles : 0,
+      texKey: terrainTexKey
+    };
+  }
   const siteMeshes = new Map();   // mô hình mỏ vàng / trại tài nguyên
   let floaters = [];              // chữ nổi "+30💰" khi mỏ/trại trả tài nguyên
   let smokeCols = [];             // cột khói sau khi công trình bị phá
@@ -3007,20 +3785,20 @@ const RENDER = (() => {
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     // Tông màu điện ảnh + không gian màu sRGB
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.2;
+    renderer.toneMappingExposure = 1.15;
 
     scene = new THREE.Scene();
-    const FOG_COL = 0xa9c2d6;
+    const FOG_COL = 0xb6c9cf;
     scene.background = new THREE.Color(FOG_COL);
     scene.fog = new THREE.Fog(FOG_COL, 60, 180);
 
     camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.5, 400);
 
-    // Bầu trời gradient (đỉnh xanh đậm → chân trời sáng)
+    // Bầu trời gradient (đỉnh xanh đậm → chân trời sáng ấm)
     const skyGeo = new THREE.SphereGeometry(300, 24, 12);
     const skyMat = new THREE.ShaderMaterial({
       side: THREE.BackSide, depthWrite: false, fog: false,
-      uniforms: { top: { value: new THREE.Color(0x3b82c4) }, bottom: { value: new THREE.Color(FOG_COL) } },
+      uniforms: { top: { value: new THREE.Color(0x3d7cb4) }, bottom: { value: new THREE.Color(FOG_COL) } },
       vertexShader: 'varying vec3 vP; void main(){ vP = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
       fragmentShader: 'uniform vec3 top; uniform vec3 bottom; varying vec3 vP; void main(){ float h = clamp(vP.y*1.6+0.15,0.0,1.0); gl_FragColor = vec4(mix(bottom, top, h), 1.0); }'
     });
@@ -3028,10 +3806,11 @@ const RENDER = (() => {
     sky.renderOrder = -1;
     scene.add(sky);
 
-    scene.add(new THREE.HemisphereLight(0xdbeafe, 0x4b5320, 0.55));
+    // 1.0.6 Bước 1: nắng chiều ấm + hắt trời xanh lạnh (AoE: mặt sáng ấm, mặt khuất lạnh)
+    scene.add(new THREE.HemisphereLight(0xd4e6f5, 0x6d5b3f, 0.52));
 
-    dirLight = new THREE.DirectionalLight(0xfff1d6, 1.15);
-    dirLight.position.set(45, 75, 35);
+    dirLight = new THREE.DirectionalLight(0xffe6bc, 1.28);
+    dirLight.position.set(40, 52, 24);
     dirLight.castShadow = true;
     dirLight.shadow.mapSize.set(2048, 2048);
     // Vùng bóng hẹp, bám theo camera → bóng sắc nét
@@ -3042,6 +3821,11 @@ const RENDER = (() => {
     dirLight.shadow.normalBias = 0.02;
     scene.add(dirLight);
     scene.add(dirLight.target);
+
+    // Hắt sáng lạnh rất nhẹ từ phía đối diện (không đổ bóng) để khối nhà/quân không bị bết
+    const fillLight = new THREE.DirectionalLight(0x9db8d9, 0.22);
+    fillLight.position.set(-30, 38, -22);
+    scene.add(fillLight);
 
     // Đèn chớp cho vụ nổ (pool nhỏ, tái sử dụng)
     for (let k = 0; k < 3; k++) {
@@ -3074,6 +3858,9 @@ const RENDER = (() => {
     const dpr = q === 'low' ? 1 : (q === 'med' ? Math.min(1.5, window.devicePixelRatio) : Math.min(2, window.devicePixelRatio));
     renderer.setPixelRatio(dpr);
     renderer.shadowMap.enabled = (q !== 'low');
+    renderer.toneMappingExposure = q === 'high' ? 1.18 : (q === 'low' ? 1.1 : 1.15);
+    const vig = document.getElementById('vig');
+    if (vig) vig.style.display = q === 'high' ? 'block' : 'none';
     if (dirLight) {
       dirLight.castShadow = (q !== 'low');
       const ms = q === 'high' ? 4096 : 2048;
@@ -3082,10 +3869,18 @@ const RENDER = (() => {
         if (dirLight.shadow.map) { dirLight.shadow.map.dispose(); dirLight.shadow.map = null; }
       }
     }
-    if (waterMesh) waterMesh.userData.animate = (q !== 'low');
+    if (waterMesh && waterMesh.material.uniforms) {
+      waterMesh.material.uniforms.uNrmScale.value = q === 'low' ? 0.35 : (q === 'high' ? 0.7 : 0.55);
+      waterMesh.material.uniforms.uFoamAmt.value = q === 'low' ? 0.55 : 1.0;
+    }
+    unitDetailAmt.value = q === 'low' ? 0 : (q === 'med' ? 0.65 : 1);
+    bldDetailAmt.value = q === 'low' ? 0 : (q === 'med' ? 0.55 : 1);
+    if (terrainMesh) setTerrainMaterial(q !== 'low');   // đổi mức: dựng/hoàn nguyên bộ texture PBR (có cache)
+    if (craterMesh) craterMesh.count = Math.min(craterMesh.count, QUALITY[q].decals);
     if (treeInst) treeInst.visible = (q !== 'low');
     if (rockInst) rockInst.visible = (q !== 'low');
     if (grassInst) grassInst.visible = (q !== 'low');
+    if (bushInst) bushInst.visible = (q !== 'low');
     if (palmInst) palmInst.visible = (q !== 'low');
     // Bật/tắt đổ bóng lúc đang chạy cần biên dịch lại shader của vật liệu
     if (changed && scene) scene.traverse(o => { const m = o.material; if (m) (Array.isArray(m) ? m : [m]).forEach(x => { x.needsUpdate = true; }); });
@@ -3110,7 +3905,8 @@ const RENDER = (() => {
   }
 
   function initWorld() {
-    [terrainMesh, fogMesh, treeInst, rockInst, grassInst, palmInst, selRings, ghostMesh, unitBarrels].forEach(m => { if (m) scene.remove(m); });
+    [terrainMesh, fogMesh, treeInst, rockInst, grassInst, palmInst, bushInst, selRings, ghostMesh, unitBarrels, craterMesh].forEach(m => { if (m) scene.remove(m); });
+    craterMesh = null; craterIdx = 0; craterSeq = 0;
     particles.forEach(pt => releasePart(pt.m)); particles = [];
     tracers.forEach(t => { scene.remove(t.line); tracerPool.push(t.line); }); tracers = [];
     rings.forEach(rg => { scene.remove(rg.m); ringPool.push(rg.m); }); rings = [];
@@ -3142,13 +3938,14 @@ const RENDER = (() => {
     const cSandWet = new THREE.Color(0xc2a86f);
     const cFord = new THREE.Color(0x9c8a5e);
     const cBed = new THREE.Color(0x2d5866);
+    const cShallowBed = new THREE.Color(0x6f7f5e);
     const cDeep = new THREE.Color(0x1b3a4f);
     const tmpC = new THREE.Color();
     const hash = (x, z) => { const v = Math.sin(x * 127.1 + z * 311.7) * 43758.5453; return v - Math.floor(v); };
     const TT = CONFIG.TERRAIN;
     const H2 = MS / 2;
 
-    const treePositions = [], rockPositions = [];
+    const treePositions = [], rockPositions = [], bushPositions = [];
     grassTufts = []; palmPositions = [];
     for (let i = 0; i < pos.count; i++) {
       const vx = pos.getX(i) + H2;
@@ -3162,7 +3959,7 @@ const RENDER = (() => {
         const qx = gx + ox, qz = gz + oz;
         if (qx >= 0 && qz >= 0 && qx < MS && qz < MS && SIM.S.terrain[qz * MS + qx] === TT.WATER) { wetV = true; wetN++; }
       }
-      if (wetV) h = Math.min(h, wetN === 4 ? -0.75 : -0.4);
+      if (wetV) h = Math.min(h, wetN === 4 ? -0.48 : -0.4);
       pos.setY(i, h);
 
       const tx = Math.min((MS - 1), Math.max(0, Math.floor(vx)));
@@ -3181,12 +3978,22 @@ const RENDER = (() => {
         col = tmpC.copy(cFord).lerp(cSandWet, n * 0.4);
       } else if (t === TT.FOREST) {
         col = tmpC.copy(cForest).lerp(cPlains, n * 0.25);
-        if ((tx + tz) % 2 === 0 && treePositions.length < 4500) treePositions.push([vx, h, vz]);
+        if (n < 0.72 && treePositions.length < 6000) treePositions.push([vx, h, vz]);
       } else if (t === TT.HILL) {
         col = tmpC.copy(cHill).lerp(cHillTop, Math.min(1, Math.max(0, h - 0.35) / 0.9));
-        if ((tx * 3 + tz) % 5 === 0 && rockPositions.length < 1200) rockPositions.push([vx, h, vz]);
+        if (n < 0.16 && rockPositions.length < 900) rockPositions.push([vx, h, vz]);
+        if (n > 0.9 && grassTufts.length < 6800) grassTufts.push([vx + (n - 0.5), h, vz + (n2 - 0.5), n]);
       }
-      if (t === TT.WATER || wetV) col = tmpC.copy(cBed).lerp(cDeep, wetN === 4 ? 0.6 : 0);
+      if (t === TT.PLAINS && n > 0.86 && grassTufts.length < 6800) grassTufts.push([vx + (n - 0.5), h, vz + (n2 - 0.5), n]);
+      if ((t === TT.GRASS || t === TT.PLAINS) && n > 0.86 && bushPositions.length < 1400) {
+        let nearForest = false;
+        for (let oz = -1; oz <= 1 && !nearForest; oz++) for (let ox = -1; ox <= 1; ox++) {
+          const qx = tx + ox, qz = tz + oz;
+          if (qx >= 0 && qz >= 0 && qx < MS && qz < MS && SIM.S.terrain[qz * MS + qx] === TT.FOREST) { nearForest = true; break; }
+        }
+        if (nearForest) bushPositions.push([vx + (n - 0.5) * 0.8, h, vz + (n2 - 0.5) * 0.8, n]);
+      }
+      if (t === TT.WATER || wetV) col = tmpC.copy(wetN === 4 && t === TT.WATER ? cBed : cShallowBed).lerp(cDeep, wetN === 4 ? 0.6 : 0);
       const jit = 0.94 + n * 0.12;
       colors[i * 3] = col.r * jit; colors[i * 3 + 1] = col.g * jit; colors[i * 3 + 2] = col.b * jit;
     }
@@ -3196,49 +4003,235 @@ const RENDER = (() => {
     terrainMesh.position.set(MS / 2, 0, MS / 2);
     terrainMesh.receiveShadow = true;
     scene.add(terrainMesh);
+    setTerrainMaterial(quality !== 'low');   // Đợt 3: albedo/normal/roughness PBR (low giữ vertex color)
 
-    // Mặt nước sông có sóng nhẹ (chỉ lộ ra ở lòng sông vì địa hình khác cao hơn)
-    if (waterMesh) { scene.remove(waterMesh); waterMesh.geometry.dispose(); }
+    // Nước kiểu AoE: màu nông→sâu theo khoảng cách bờ + độ sâu, phản chiếu trời, nắng lấp lánh, bọt viền loang
+    if (waterMesh) { scene.remove(waterMesh); waterMesh.geometry.dispose(); if (waterMesh.material && waterMesh.material.dispose) waterMesh.material.dispose(); }
     const wGeo = new THREE.PlaneGeometry(MS, MS, 120, 120);
     wGeo.rotateX(-Math.PI / 2);
     waterBase = Float32Array.from(wGeo.attributes.position.array);
-    waterMesh = new THREE.Mesh(wGeo, new THREE.MeshStandardMaterial({ color: 0x2f7fc1, transparent: true, opacity: 0.82, roughness: 0.12, metalness: 0.35, flatShading: true }));
+    if (!waterNrmTex) waterNrmTex = buildWaterNormalTexture();
+    const TTW = CONFIG.TERRAIN;
+    const nV = wGeo.attributes.position.count;
+    // Trường khoảng cách tới bờ (chamfer 2 chiều) để nước nông ven bờ chuyển dần sang xanh sâu
+    const DI = MS + 1;
+    const shoreF = new Float32Array(DI * DI);
+    for (let gz = 0; gz <= MS; gz++) for (let gx = 0; gx <= MS; gx++) {
+      const tx = Math.min(MS - 1, gx), tz = Math.min(MS - 1, gz);
+      shoreF[gz * DI + gx] = SIM.S.terrain[tz * MS + tx] === TTW.WATER ? 999 : 0;
+    }
+    for (let gz = 1; gz <= MS; gz++) for (let gx = 1; gx <= MS; gx++) {
+      const i = gz * DI + gx;
+      let v = shoreF[i];
+      if (shoreF[i - 1] + 1 < v) v = shoreF[i - 1] + 1;
+      if (shoreF[i - DI] + 1 < v) v = shoreF[i - DI] + 1;
+      if (shoreF[i - DI - 1] + 1.4142 < v) v = shoreF[i - DI - 1] + 1.4142;
+      shoreF[i] = v;
+    }
+    for (let gz = MS - 1; gz >= 0; gz--) for (let gx = MS - 1; gx >= 0; gx--) {
+      const i = gz * DI + gx;
+      let v = shoreF[i];
+      if (shoreF[i + 1] + 1 < v) v = shoreF[i + 1] + 1;
+      if (shoreF[i + DI] + 1 < v) v = shoreF[i + DI] + 1;
+      if (shoreF[i + DI + 1] + 1.4142 < v) v = shoreF[i + DI + 1] + 1.4142;
+      shoreF[i] = v;
+    }
+    const aShore = new Float32Array(nV), aDepth = new Float32Array(nV);
+    for (let i = 0; i < nV; i++) {
+      const wx = waterBase[i * 3] + MS / 2, wz = waterBase[i * 3 + 2] + MS / 2;
+      const gx = Math.min(MS, Math.max(0, wx)), gz = Math.min(MS, Math.max(0, wz));
+      const x0 = Math.min(MS, Math.floor(gx)), x1 = Math.min(MS, x0 + 1);
+      const z0 = Math.min(MS, Math.floor(gz)), z1 = Math.min(MS, z0 + 1);
+      const fx = gx - x0, fz = gz - z0;
+      const s0 = shoreF[z0 * DI + x0] + (shoreF[z0 * DI + x1] - shoreF[z0 * DI + x0]) * fx;
+      const s1 = shoreF[z1 * DI + x0] + (shoreF[z1 * DI + x1] - shoreF[z1 * DI + x0]) * fx;
+      const sd = s0 + (s1 - s0) * fz;
+      aShore[i] = Math.min(1, sd / 6);
+      const hh = SIM.S.heightMap[Math.min(MS, Math.round(gz)) * DI + Math.min(MS, Math.round(gx))] / 100;
+      aDepth[i] = Math.max(0, Math.min(0.6, -0.12 - hh));
+    }
+    wGeo.setAttribute('aShore', new THREE.BufferAttribute(aShore, 1));
+    wGeo.setAttribute('aDepth', new THREE.BufferAttribute(aDepth, 1));
+    const waterMat = new THREE.ShaderMaterial({
+      fog: true,
+      transparent: true,
+      depthWrite: false,
+      uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, {
+        uTime: { value: 0 },
+        uNrm: { value: waterNrmTex },
+        uNrmScale: { value: quality === 'low' ? 0.35 : (quality === 'high' ? 0.7 : 0.55) },
+        uShallow: { value: new THREE.Color(0x63b091) },
+        uDeep: { value: new THREE.Color(0x275f7a) },
+        uSkyTop: { value: new THREE.Color(0x3d7cb4) },
+        uSkyHor: { value: new THREE.Color(0x93b7c8) },
+        uSunColor: { value: new THREE.Color(0xffe6bc) },
+        uSunDir: { value: new THREE.Vector3(40, 52, 24).normalize() },
+        uFoam: { value: new THREE.Color(0xeef5ef) },
+        uFoamAmt: { value: 1.0 }
+      }]),
+      vertexShader: `
+        uniform float uTime;
+        attribute float aShore;
+        attribute float aDepth;
+        varying vec3 vWorld;
+        varying float vShore;
+        varying float vDepth;
+        void main() {
+          vec3 p = position;
+          float w1 = sin(p.x * 0.85 + uTime * 1.5);
+          float w2 = cos(p.z * 0.65 + uTime * 1.1);
+          float w3 = sin((p.x + p.z) * 1.9 + uTime * 2.4);
+          p.y += w1 * 0.045 + w2 * 0.04 + w3 * 0.015;
+          vec4 wp = modelMatrix * vec4(p, 1.0);
+          vWorld = wp.xyz;
+          vShore = aShore;
+          vDepth = aDepth;
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }`,
+      fragmentShader: `
+        uniform sampler2D uNrm;
+        uniform float uTime;
+        uniform float uNrmScale;
+        uniform vec3 uShallow;
+        uniform vec3 uDeep;
+        uniform vec3 uSkyTop;
+        uniform vec3 uSkyHor;
+        uniform vec3 uSunColor;
+        uniform vec3 uSunDir;
+        uniform vec3 uFoam;
+        uniform float uFoamAmt;
+        uniform vec3 fogColor;
+        uniform float fogNear;
+        uniform float fogFar;
+        varying vec3 vWorld;
+        varying float vShore;
+        varying float vDepth;
+        void main() {
+          vec3 viewDir = normalize(cameraPosition - vWorld);
+          vec2 uv1 = vWorld.xz * 0.045 + vec2(uTime * 0.005, uTime * 0.0035);
+          vec2 uv2 = vWorld.xz * 0.07 + vec2(-uTime * 0.003, uTime * 0.0055);
+          vec3 t1 = texture2D(uNrm, uv1).rgb * 2.0 - 1.0;
+          vec3 t2 = texture2D(uNrm, uv2).rgb * 2.0 - 1.0;
+          vec3 nm = t1 + t2 * 0.6;
+          vec3 n = normalize(vec3(nm.x * uNrmScale, 1.0, nm.y * uNrmScale));
+          float deepA = smoothstep(0.02, 0.5, vShore);
+          float deepB = smoothstep(0.04, 0.3, vDepth);
+          float deepMix = deepA * mix(0.6, 1.0, deepB);
+          vec3 col = mix(uShallow, uDeep, deepMix);
+          float fres = pow(1.0 - clamp(dot(n, viewDir), 0.0, 1.0), 3.0);
+          vec3 refl = reflect(-viewDir, n);
+          vec3 skyCol = mix(uSkyHor, uSkyTop, clamp(refl.y * 1.5 + 0.1, 0.0, 1.0));
+          col = mix(col, skyCol, 0.12 + fres * 0.5);
+          vec3 hv = normalize(viewDir + normalize(uSunDir));
+          float spec = pow(max(dot(n, hv), 0.0), 96.0);
+          col += uSunColor * spec * 1.3;
+          float fn = texture2D(uNrm, vWorld.xz * 0.33 + vec2(uTime * 0.02, -uTime * 0.014)).g;
+          float wob = vShore + 0.035 * sin(vWorld.x * 2.6 + vWorld.z * 3.1 + uTime * 1.4) + (fn - 0.5) * 0.09;
+          float band = 1.0 - smoothstep(0.0, 0.17, wob);
+          float line = 1.0 - smoothstep(0.0, 0.045, abs(wob - 0.055));
+          float foam = band * (0.45 + fn * 0.5) * uFoamAmt * 0.85 + line * 0.55 * uFoamAmt;
+          col = mix(col, uFoam, clamp(foam, 0.0, 0.85));
+          col *= 0.97 + fn * 0.06;
+          float alpha = mix(0.58, 0.93, deepMix);
+          alpha = clamp(alpha + foam * 0.18 + fres * 0.06, 0.0, 0.94);
+          float fd = length(cameraPosition - vWorld);
+          float ff = smoothstep(fogNear, fogFar, fd);
+          col = mix(col, fogColor, ff);
+          gl_FragColor = vec4(col, alpha);
+          #include <tonemapping_fragment>
+        }`
+    });
+    waterMesh = new THREE.Mesh(wGeo, waterMat);
     waterMesh.position.set(MS / 2, -0.12, MS / 2);
-    waterMesh.receiveShadow = true;
-    waterMesh.userData.animate = (quality !== 'low');
+    waterMesh.receiveShadow = false;
     scene.add(waterMesh);
 
+    // Decal hố pháo (1 InstancedMesh, vòng ghi đè)
+    if (!craterTex) craterTex = makeCraterTexture();
+    craterMesh = new THREE.InstancedMesh(
+      new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ map: craterTex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
+      48
+    );
+    craterMesh.count = 0;
+    craterMesh.frustumCulled = false;
+    craterMesh.renderOrder = 1;
+    scene.add(craterMesh);
+
     const dummy = new THREE.Object3D();
-    const trunk = new THREE.CylinderGeometry(0.07, 0.1, 0.45, 5); trunk.translate(0, 0.22, 0);
-    const can1 = new THREE.ConeGeometry(0.5, 0.85, 6); can1.translate(0, 0.75, 0);
-    const can2 = new THREE.ConeGeometry(0.36, 0.7, 6); can2.translate(0, 1.18, 0);
-    const treeGeo = buildGeo([{ g: trunk, c: 0x5b3a1e }, { g: can1, c: 0xffffff }, { g: can2, c: 0xffffff }]);
-    treeInst = new THREE.InstancedMesh(treeGeo, new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.85 }), Math.max(1, treePositions.length));
+    const trunk = new THREE.CylinderGeometry(0.06, 0.105, 0.52, 6); trunk.translate(0, 0.26, 0);
+    const blob = (r, sx, sy, sz, x, y, z, col) => {
+      const bg = new THREE.IcosahedronGeometry(r, 0);
+      const bp = bg.attributes.position;
+      for (let i = 0; i < bp.count; i++) {
+        const k = 1 + (hash(i * 7 + col, i * 3 + 1) - 0.5) * 0.4;
+        bp.setXYZ(i, bp.getX(i) * k * sx, bp.getY(i) * k * sy, bp.getZ(i) * k * sz);
+      }
+      bg.computeVertexNormals();
+      bg.translate(x, y, z);
+      return { g: bg, c: col };
+    };
+    // Tán lá dạng chùm khối méo, tối dưới sáng trên (bake sáng tối kiểu AoE)
+    const treeGeo = buildGeo([
+      { g: trunk, c: 0x6b4423 },
+      blob(0.56, 1, 0.82, 1, 0, 0.82, 0, 0x315a24),
+      blob(0.43, 1, 0.82, 1, 0.2, 1.04, 0.07, 0x3a6727),
+      blob(0.41, 1, 0.8, 1, -0.2, 0.97, -0.1, 0x355f26),
+      blob(0.32, 1, 0.85, 1, 0.02, 1.28, 0.03, 0x3f6d29)
+    ]);
+    treeInst = new THREE.InstancedMesh(treeGeo, new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.9 }), Math.max(1, treePositions.length));
     const tCol = new THREE.Color();
     treePositions.forEach((tp, idx) => {
-      const jx = (hash(idx, 1) - 0.5) * 0.7, jz = (hash(idx, 2) - 0.5) * 0.7;
+      const jx = (hash(idx, 1) - 0.5) * 0.95, jz = (hash(idx, 2) - 0.5) * 0.95;
       dummy.position.set(tp[0] + jx, tp[1] - 0.05, tp[2] + jz);
-      dummy.rotation.set(0, hash(idx, 3) * 6.28, 0);
-      dummy.scale.setScalar(0.75 + hash(idx, 4) * 0.55);
+      dummy.rotation.set(0, hash(idx, 3) * 6.28, (hash(idx, 8) - 0.5) * 0.08);
+      dummy.scale.setScalar(0.7 + hash(idx, 4) * 0.62);
       dummy.updateMatrix();
       treeInst.setMatrixAt(idx, dummy.matrix);
-      tCol.setHSL(0.25 + hash(idx, 5) * 0.08, 0.45 + hash(idx, 6) * 0.2, 0.2 + hash(idx, 7) * 0.12);
+      tCol.setHSL(0.24 + hash(idx, 5) * 0.07, 0.12 + hash(idx, 6) * 0.2, 0.78 + hash(idx, 7) * 0.18);
       treeInst.setColorAt(idx, tCol);
     });
     dummy.rotation.set(0, 0, 0);
-    treeInst.castShadow = true;
+    treeInst.castShadow = quality !== 'low';
+    treeInst.receiveShadow = true;
     treeInst.instanceMatrix.needsUpdate = true;
     treeInst.visible = (quality !== 'low');
     scene.add(treeInst);
 
+    // Bụi cây thấp ven rừng: 3 khối lá so le, màu biến thiên, không đổ bóng cho nhẹ
+    const b1 = new THREE.IcosahedronGeometry(0.26, 0); b1.scale(1, 0.7, 1); b1.translate(0, 0.16, 0);
+    const b2 = new THREE.IcosahedronGeometry(0.19, 0); b2.scale(1, 0.75, 1); b2.translate(0.2, 0.12, 0.07);
+    const b3 = new THREE.IcosahedronGeometry(0.21, 0); b3.scale(1, 0.7, 1); b3.translate(-0.18, 0.11, -0.05);
+    const bushGeo = buildGeo([{ g: b1, c: 0x5f7f3c }, { g: b2, c: 0x729347 }, { g: b3, c: 0x54743a }]);
+    bushInst = new THREE.InstancedMesh(bushGeo, new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 1 }), Math.max(1, bushPositions.length));
+    const bCol = new THREE.Color();
+    bushPositions.forEach((bp, idx) => {
+      dummy.position.set(bp[0], bp[1] - 0.02, bp[2]);
+      dummy.rotation.set(0, hash(idx, 21) * 6.28, 0);
+      dummy.scale.setScalar(0.7 + hash(idx, 22) * 0.7);
+      dummy.updateMatrix();
+      bushInst.setMatrixAt(idx, dummy.matrix);
+      bCol.setHSL(0.21 + hash(idx, 23) * 0.1, 0.2 + hash(idx, 24) * 0.28, 0.8 + hash(idx, 25) * 0.25);
+      bushInst.setColorAt(idx, bCol);
+    });
+    dummy.rotation.set(0, 0, 0);
+    bushInst.instanceMatrix.needsUpdate = true;
+    bushInst.visible = (quality !== 'low');
+    scene.add(bushInst);
+
     const rockGeo = new THREE.DodecahedronGeometry(0.42, 0);
-    rockInst = new THREE.InstancedMesh(rockGeo, new THREE.MeshStandardMaterial({ color: 0x57534e, flatShading: true }), Math.max(1, rockPositions.length));
+    rockInst = new THREE.InstancedMesh(rockGeo, new THREE.MeshStandardMaterial({ color: 0xffffff, flatShading: true, roughness: 0.92 }), Math.max(1, rockPositions.length));
+    const rCol = new THREE.Color();
     rockPositions.forEach((rp, idx) => {
       dummy.position.set(rp[0], rp[1] + 0.18, rp[2]);
+      dummy.rotation.set(hash(idx, 31) * 3, hash(idx, 32) * 6.28, 0);
       dummy.scale.setScalar(0.7 + ((idx * 11) % 6) * 0.15);
       dummy.updateMatrix();
       rockInst.setMatrixAt(idx, dummy.matrix);
+      rCol.setHSL(0.07 + hash(idx, 9) * 0.07, 0.08 + hash(idx, 10) * 0.12, 0.26 + hash(idx, 11) * 0.14);
+      rockInst.setColorAt(idx, rCol);
     });
+    dummy.rotation.set(0, 0, 0);
     rockInst.instanceMatrix.needsUpdate = true;
     rockInst.visible = (quality !== 'low');
     scene.add(rockInst);
@@ -3266,14 +4259,24 @@ const RENDER = (() => {
     // Cây dừa trên bãi biển
     const pTrunk = new THREE.CylinderGeometry(0.05, 0.08, 1.3, 5); pTrunk.rotateZ(0.18); pTrunk.translate(0.1, 0.65, 0);
     const fronds = [];
-    for (let k = 0; k < 5; k++) { const f = new THREE.BoxGeometry(0.75, 0.03, 0.16); f.translate(0.36, 0, 0); f.rotateZ(-0.35); f.rotateY(k * 1.256); f.translate(0.22, 1.3, 0); fronds.push({ g: f, c: 0x3f8f2f }); }
+    for (let k = 0; k < 7; k++) {
+      const f = new THREE.ConeGeometry(0.11, 0.9, 3);
+      f.translate(0, 0.45, 0);
+      f.rotateZ(-Math.PI / 2 - 0.3);
+      f.rotateY(k * (Math.PI * 2 / 7) + 0.3);
+      f.translate(0.06, 1.28, 0);
+      fronds.push({ g: f, c: k % 2 ? 0x469634 : 0x3c852c });
+    }
     palmInst = new THREE.InstancedMesh(buildGeo([{ g: pTrunk, c: 0x8b6b3d }, ...fronds]), new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.85 }), Math.max(1, palmPositions.length));
+    const pCol = new THREE.Color();
     palmPositions.forEach((pp, idx) => {
       dummy.position.set(pp[0], pp[1], pp[2]);
       dummy.rotation.set(0, pp[3] * 6.28, 0);
       dummy.scale.setScalar(0.8 + pp[3] * 0.5);
       dummy.updateMatrix();
       palmInst.setMatrixAt(idx, dummy.matrix);
+      pCol.setHSL(0.24 + pp[3] * 0.05, 0.12, 0.88 + pp[3] * 0.12);
+      palmInst.setColorAt(idx, pCol);
     });
     dummy.rotation.set(0, 0, 0);
     palmInst.castShadow = true;
@@ -3298,11 +4301,12 @@ const RENDER = (() => {
     // Mỗi loại = 1 mesh "màu phe" (instance color) + 1 mesh "chi tiết" (màu cố định qua vertexColors)
     Object.values(unitModels).forEach(m => { scene.remove(m.team); scene.remove(m.det); });
     unitModels = {};
-    const teamMat = new THREE.MeshStandardMaterial({ flatShading: true, roughness: 0.7 });
+    const teamMat = new THREE.MeshStandardMaterial({ flatShading: true, vertexColors: true, roughness: 0.7 });
     const detMat = new THREE.MeshStandardMaterial({ flatShading: true, vertexColors: true, roughness: 0.65, metalness: 0.15 });
+    patchUnitMaterial(teamMat); patchUnitMaterial(detMat);
     Object.entries(buildUnitModelDefs()).forEach(([type, def]) => {
-      const team = new THREE.InstancedMesh(buildGeo(def.team), teamMat, MAX_U);
-      const det = new THREE.InstancedMesh(buildGeo(def.det), detMat, MAX_U);
+      const team = new THREE.InstancedMesh(buildGeo(def.team, true), teamMat, MAX_U);
+      const det = new THREE.InstancedMesh(buildGeo(def.det, true), detMat, MAX_U);
       team.castShadow = det.castShadow = true;
       team.setColorAt(0, new THREE.Color(0xffffff));
       team.count = det.count = 0;
@@ -3416,22 +4420,31 @@ const RENDER = (() => {
   }
 
   // Ghép nhiều khối thành 1 geometry; part = { g, c } với c là màu hex (null = trắng để nhuộm màu phe)
-  function buildGeo(parts) {
-    const ng = parts.map(p => ({ g: p.g.index ? p.g.toNonIndexed() : p.g, c: new THREE.Color(p.c == null ? 0xffffff : p.c) }));
+  function buildGeo(parts, bakeAO) {
+    const ng = parts.map(p => ({ g: p.g.index ? p.g.toNonIndexed() : p.g, c: new THREE.Color(p.c == null ? 0xffffff : p.c), glass: p.c === 0x7dd3fc }));
     let vc = 0; ng.forEach(p => vc += p.g.attributes.position.count);
     const pos = new Float32Array(vc * 3), nor = new Float32Array(vc * 3), col = new Float32Array(vc * 3);
+    const glass = new Float32Array(vc);
     let off = 0;
     ng.forEach(p => {
       const n = p.g.attributes.position.count;
-      pos.set(p.g.attributes.position.array, off * 3);
-      nor.set(p.g.attributes.normal.array, off * 3);
-      for (let i = 0; i < n; i++) { col[(off + i) * 3] = p.c.r; col[(off + i) * 3 + 1] = p.c.g; col[(off + i) * 3 + 2] = p.c.b; }
+      const pa = p.g.attributes.position.array, na = p.g.attributes.normal.array;
+      pos.set(pa, off * 3);
+      nor.set(na, off * 3);
+      for (let i = 0; i < n; i++) {
+        let sh = 1;
+        if (bakeAO) sh = 0.78 + 0.16 * Math.max(0, na[i * 3 + 1]) + 0.06 * Math.min(1, Math.max(0, pa[i * 3 + 1] * 0.9));
+        const o = (off + i) * 3;
+        col[o] = p.c.r * sh; col[o + 1] = p.c.g * sh; col[o + 2] = p.c.b * sh;
+        glass[off + i] = p.glass ? 1 : 0;
+      }
       off += n;
     });
     const out = new THREE.BufferGeometry();
     out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     out.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
     out.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    out.setAttribute('aGlass', new THREE.BufferAttribute(glass, 1));
     return out;
   }
 
@@ -3454,7 +4467,8 @@ const RENDER = (() => {
       // Bộ binh: mũ sắt phe, súng trường dài
       INF: { ring: 0.6,
         team: [B(0.32, 0.38, 0.2, 0, 0.54, 0, null), B(0.08, 0.32, 0.1, -0.21, 0.53, 0.04, null), B(0.08, 0.32, 0.1, 0.21, 0.53, 0.04, null), C(0.13, 0.15, 0.1, 0, 0.9, 0, null)],
-        det: soldier(0.32, [B(0.05, 0.06, 0.7, 0.16, 0.6, 0.22, STEEL), B(0.06, 0.1, 0.18, 0.16, 0.56, 0, 0x78350f), B(0.34, 0.05, 0.22, 0, 0.42, 0, 0x57534e)]) },
+        det: soldier(0.32, [B(0.05, 0.06, 0.7, 0.16, 0.6, 0.22, STEEL), B(0.06, 0.1, 0.18, 0.16, 0.56, 0, 0x78350f), B(0.34, 0.05, 0.22, 0, 0.42, 0, 0x57534e),
+          B(0.24, 0.24, 0.1, 0, 0.52, -0.16, 0x4b5563), B(0.3, 0.025, 0.26, 0, 0.855, 0, 0x374151), B(0.07, 0.1, 0.05, -0.23, 0.4, -0.03, 0x3f6212)]) },
       // Cận vệ: to hơn, mũ cao + chùm lông đỏ, lưỡi lê
       GRD: { ring: 0.68,
         team: [B(0.38, 0.42, 0.24, 0, 0.56, 0, null), B(0.09, 0.34, 0.11, -0.25, 0.55, 0.04, null), B(0.09, 0.34, 0.11, 0.25, 0.55, 0.04, null), B(0.2, 0.28, 0.2, 0, 1.0, 0, null)],
@@ -3490,27 +4504,41 @@ const RENDER = (() => {
       TNK: { ring: 1.15,
         team: [B(0.72, 0.26, 1.05, 0, 0.3, 0, null), B(0.6, 0.12, 0.3, 0, 0.36, 0.5, null, -0.5), B(0.5, 0.22, 0.55, 0, 0.54, -0.05, null)],
         det: [B(0.18, 0.28, 1.12, -0.42, 0.15, 0, TRACK), B(0.18, 0.28, 1.12, 0.42, 0.15, 0, TRACK), C(0.07, 0.07, 0.08, 0.12, 0.69, -0.12, STEEL),
-          B(0.52, 0.04, 0.12, 0, 0.44, -0.52, 0x52525b)] },
+          B(0.52, 0.04, 0.12, 0, 0.44, -0.52, 0x52525b),
+          ...[0.16, -0.16].flatMap(x => [-0.38, -0.12, 0.14, 0.4].map(z => C(0.1, 0.1, 0.05, x * 3.25, 0.17, z, WHEEL, 'x'))),
+          B(0.22, 0.04, 1.14, -0.47, 0.32, 0, 0x3f3f46), B(0.22, 0.04, 1.14, 0.47, 0.32, 0, 0x3f3f46),
+          B(0.28, 0.1, 0.18, 0, 0.42, -0.58, 0x3f3f46), B(0.07, 0.07, 0.04, -0.26, 0.36, 0.55, 0xfde68a), B(0.07, 0.07, 0.04, 0.26, 0.36, 0.55, 0xfde68a),
+          C(0.012, 0.012, 0.42, -0.2, 0.78, -0.25, 0x18181b)] },
       // Tăng hạng nặng: to, váy giáp hai bên, tháp lớn có súng máy
       HVY: { ring: 1.45,
         team: [B(0.95, 0.34, 1.35, 0, 0.36, 0, null), B(0.12, 0.26, 1.2, -0.6, 0.34, 0, null), B(0.12, 0.26, 1.2, 0.6, 0.34, 0, null), B(0.72, 0.3, 0.78, 0, 0.68, -0.08, null)],
         det: [B(0.2, 0.34, 1.4, -0.47, 0.17, 0, TRACK), B(0.2, 0.34, 1.4, 0.47, 0.17, 0, TRACK), C(0.12, 0.12, 0.1, -0.18, 0.88, -0.2, STEEL),
-          B(0.04, 0.04, 0.32, -0.18, 0.92, 0.05, STEEL), B(0.76, 0.06, 0.14, 0, 0.55, -0.65, 0x52525b), B(0.3, 0.12, 0.08, 0, 0.62, 0.32, 0x52525b)] },
+          B(0.04, 0.04, 0.32, -0.18, 0.92, 0.05, STEEL), B(0.76, 0.06, 0.14, 0, 0.55, -0.65, 0x52525b), B(0.3, 0.12, 0.08, 0, 0.62, 0.32, 0x52525b),
+          B(0.18, 0.04, 1.36, -0.53, 0.52, 0, 0x3f3f46), B(0.18, 0.04, 1.36, 0.53, 0.52, 0, 0x3f3f46),
+          B(0.14, 0.1, 0.26, -0.4, 0.8, -0.15, 0x3f3f46), B(0.14, 0.1, 0.26, 0.4, 0.8, -0.15, 0x3f3f46),
+          B(0.56, 0.1, 0.05, 0, 0.52, 0.72, 0x27272a), C(0.012, 0.012, 0.5, 0.28, 0.95, -0.3, 0x18181b)] },
       // Pháo binh: xe kéo có tấm chắn + 2 bánh lớn + càng đuôi
       ART: { ring: 1.0,
         team: [B(0.5, 0.16, 0.6, 0, 0.36, 0, null), B(0.78, 0.42, 0.06, 0, 0.58, 0.18, null)],
         det: [C(0.24, 0.24, 0.08, -0.38, 0.24, 0, WHEEL, 'x'), C(0.24, 0.24, 0.08, 0.38, 0.24, 0, WHEEL, 'x'), C(0.08, 0.08, 0.1, -0.38, 0.24, 0, 0x9ca3af, 'x'), C(0.08, 0.08, 0.1, 0.38, 0.24, 0, 0x9ca3af, 'x'),
-          B(0.06, 0.06, 0.8, -0.16, 0.14, -0.55, STEEL, 0, 0.25), B(0.06, 0.06, 0.8, 0.16, 0.14, -0.55, STEEL, 0, -0.25), B(0.2, 0.18, 0.3, 0, 0.5, 0, 0x3f3f46)] },
+          B(0.06, 0.06, 0.8, -0.16, 0.14, -0.55, STEEL, 0, 0.25), B(0.06, 0.06, 0.8, 0.16, 0.14, -0.55, STEEL, 0, -0.25), B(0.2, 0.18, 0.3, 0, 0.5, 0, 0x3f3f46),
+          B(0.2, 0.24, 0.16, 0, 0.44, -0.2, 0x52525b), B(0.12, 0.06, 0.12, -0.24, 0.36, -0.44, 0x3f3f46), B(0.12, 0.06, 0.12, 0.24, 0.36, -0.44, 0x3f3f46),
+          B(0.18, 0.12, 0.14, 0.3, 0.1, -0.12, 0x4d5d3a), B(0.16, 0.03, 0.14, -0.16, 0.05, -0.92, 0x52525b), B(0.16, 0.03, 0.14, 0.16, 0.05, -0.92, 0x52525b)] },
       // Pháo siêu nặng: bệ xích + hầm pháo cao
       HVART: { ring: 1.3,
         team: [B(0.85, 0.3, 1.15, 0, 0.32, 0, null), B(0.68, 0.46, 0.62, 0, 0.7, -0.12, null)],
         det: [B(0.18, 0.3, 1.2, -0.45, 0.15, 0, TRACK), B(0.18, 0.3, 1.2, 0.45, 0.15, 0, TRACK), B(0.7, 0.08, 0.08, 0, 0.95, 0.2, 0x52525b),
-          B(0.08, 0.3, 0.5, -0.38, 0.6, -0.15, 0x52525b), B(0.08, 0.3, 0.5, 0.38, 0.6, -0.15, 0x52525b)] },
+          B(0.08, 0.3, 0.5, -0.38, 0.6, -0.15, 0x52525b), B(0.08, 0.3, 0.5, 0.38, 0.6, -0.15, 0x52525b),
+          ...[-0.4, 0, 0.4].flatMap(z => [C(0.12, 0.12, 0.06, -0.57, 0.18, z, WHEEL, 'x'), C(0.12, 0.12, 0.06, 0.57, 0.18, z, WHEEL, 'x')]),
+          B(0.24, 0.04, 1.18, -0.47, 0.34, 0, 0x3f3f46), B(0.24, 0.04, 1.18, 0.47, 0.34, 0, 0x3f3f46),
+          B(0.5, 0.1, 0.3, 0, 0.08, -0.78, 0x3f3f46), B(0.2, 0.14, 0.16, -0.3, 0.12, -0.22, 0x4d5d3a), C(0.012, 0.012, 0.5, 0.26, 0.95, -0.2, 0x18181b)] },
       // Tiêm kích: thân mảnh, cánh xuôi nhọn, buồng lái kính
       FTR: { ring: 1.0,
         team: [B(0.22, 0.2, 1.25, 0, 0, 0, null), B(0.7, 0.04, 0.4, -0.38, 0, -0.05, null, 0, 0.35), B(0.7, 0.04, 0.4, 0.38, 0, -0.05, null, 0, -0.35),
           B(0.5, 0.03, 0.18, 0, 0.02, -0.55, null), B(0.04, 0.3, 0.24, 0, 0.17, -0.55, null)],
-        det: [B(0.14, 0.1, 0.3, 0, 0.13, 0.25, GLASS), C(0.02, 0.1, 0.2, 0, 0, 0.72, 0x52525b, 'z'), C(0.08, 0.08, 0.1, 0, 0, -0.66, 0xf97316, 'z')] },
+        det: [B(0.14, 0.1, 0.3, 0, 0.13, 0.25, GLASS), C(0.02, 0.1, 0.2, 0, 0, 0.72, 0x52525b, 'z'), C(0.08, 0.08, 0.1, 0, 0, -0.66, 0xf97316, 'z'),
+          B(0.05, 0.04, 0.3, -0.55, -0.035, 0.02, 0x52525b), B(0.05, 0.04, 0.3, 0.55, -0.035, 0.02, 0x52525b),
+          B(0.04, 0.04, 0.26, -0.55, -0.08, 0.16, 0xe5e7eb), B(0.04, 0.04, 0.26, 0.55, -0.08, 0.16, 0xe5e7eb)] },
       // Chiến hạm: thân thon màu phe, boong xám, đài chỉ huy, ống khói, 2 tháp pháo, ống phóng ngư lôi
       SHIP: { ring: 1.9,
         team: [B(0.8, 0.34, 2.3, 0, 0.06, 0, null), B(0.56, 0.34, 0.56, 0, 0.06, 1.15, null, 0, Math.PI / 4), B(0.66, 0.3, 0.3, 0, 0.06, -1.25, null)],
@@ -3523,17 +4551,21 @@ const RENDER = (() => {
         team: [B(0.42, 0.38, 0.85, 0, 0, 0.05, null), B(0.12, 0.12, 0.9, 0, 0.08, -0.75, null), B(0.04, 0.32, 0.22, 0, 0.2, -1.15, null)],
         det: [B(0.34, 0.24, 0.3, 0, 0.06, 0.38, GLASS), C(0.04, 0.04, 0.18, 0, 0.28, 0, 0x3f3f46), B(1.9, 0.02, 0.09, 0, 0.38, 0, 0x27272a), B(0.09, 0.02, 1.9, 0, 0.38, 0, 0x27272a),
           B(0.02, 0.42, 0.06, 0.05, 0.2, -1.18, 0x27272a), B(0.6, 0.04, 0.08, 0, -0.08, 0.1, 0x52525b), C(0.05, 0.05, 0.36, -0.3, -0.1, 0.15, 0x3f3f46, 'z'), C(0.05, 0.05, 0.36, 0.3, -0.1, 0.15, 0x3f3f46, 'z'),
-          B(0.04, 0.04, 0.8, -0.2, -0.24, 0.05, 0x18181b), B(0.04, 0.04, 0.8, 0.2, -0.24, 0.05, 0x18181b)] },
+          B(0.04, 0.04, 0.8, -0.2, -0.24, 0.05, 0x18181b), B(0.04, 0.04, 0.8, 0.2, -0.24, 0.05, 0x18181b),
+          B(0.6, 0.03, 0.05, 0, -0.27, 0.32, 0x18181b), B(0.6, 0.03, 0.05, 0, -0.27, -0.22, 0x18181b), C(0.035, 0.035, 0.16, 0, 0.24, -0.32, 0x3f3f46, 'z')] },
       // Máy bay chở quân: thân to tròn, cánh cao, 2 động cơ cánh quạt, cửa đuôi
       TRN: { ring: 1.6,
         team: [B(0.5, 0.46, 1.9, 0, 0, 0, null), B(2.5, 0.06, 0.45, 0, 0.24, 0.1, null), B(0.95, 0.05, 0.3, 0, 0.3, -0.85, null), B(0.05, 0.5, 0.4, 0, 0.45, -0.85, null)],
         det: [B(0.34, 0.14, 0.24, 0, 0.12, 0.92, GLASS), ...[-0.7, 0.7].map(x => C(0.11, 0.11, 0.5, x, 0.14, 0.2, 0x3f3f46, 'z')), ...[-0.7, 0.7].map(x => B(0.6, 0.03, 0.05, x, 0.14, 0.47, 0x18181b)),
-          B(0.36, 0.04, 0.42, 0, -0.2, -0.75, 0x52525b), B(0.12, 0.06, 0.12, 0, -0.26, 0.5, 0x18181b), B(0.3, 0.06, 0.1, 0, -0.26, -0.2, 0x18181b)] },
+          B(0.36, 0.04, 0.42, 0, -0.2, -0.75, 0x52525b), B(0.12, 0.06, 0.12, 0, -0.26, 0.5, 0x18181b), B(0.3, 0.06, 0.1, 0, -0.26, -0.2, 0x18181b),
+          C(0.02, 0.02, 0.18, -0.3, -0.33, 0.55, 0x27272a), C(0.02, 0.02, 0.18, 0.3, -0.33, 0.55, 0x27272a),
+          C(0.02, 0.02, 0.18, -0.3, -0.31, -0.35, 0x27272a), C(0.02, 0.02, 0.18, 0.3, -0.31, -0.35, 0x27272a)] },
       // Máy bay ném bom: thân to, cánh thẳng dài, 4 động cơ, khoang bom
       BMB: { ring: 1.5,
         team: [B(0.4, 0.36, 1.7, 0, 0, 0, null), B(2.3, 0.07, 0.5, 0, 0.02, 0.05, null), B(0.9, 0.05, 0.28, 0, 0.05, -0.75, null), B(0.05, 0.44, 0.34, 0, 0.26, -0.75, null)],
         det: [B(0.3, 0.16, 0.3, 0, 0.16, 0.7, GLASS), ...[-0.85, -0.45, 0.45, 0.85].map(x => C(0.08, 0.08, 0.42, x, -0.07, 0.12, 0x3f3f46, 'z')),
-          ...[-0.85, -0.45, 0.45, 0.85].map(x => C(0.1, 0.1, 0.02, x, -0.07, 0.34, 0x9ca3af, 'z')), B(0.26, 0.06, 0.6, 0, -0.2, 0, 0x18181b)] }
+          ...[-0.85, -0.45, 0.45, 0.85].map(x => C(0.1, 0.1, 0.02, x, -0.07, 0.34, 0x9ca3af, 'z')), B(0.26, 0.06, 0.6, 0, -0.2, 0, 0x18181b),
+          C(0.08, 0.09, 0.14, 0, -0.02, -0.95, 0x374151, 'z'), B(0.04, 0.04, 0.04, -1.12, 0.03, 0.25, 0xf87171), B(0.04, 0.04, 0.04, 1.12, 0.03, 0.25, 0x86efac)] },
     };
   }
 
@@ -3648,6 +4680,7 @@ const RENDER = (() => {
       } else if (ev.t === 'explode') {
         const Q = QUALITY[quality];
         flash(wx, wy + 1.2, wz, ev.bld ? 1.6 : (ev.big ? 1 : 0.5));
+        if (!ev.bld) addCrater(wx, wz, !!ev.big);
         const dCam = Math.hypot(wx - camState.x, wz - camState.z);
         const reach = camState.dist * (ev.bld ? 1.3 : 0.9);
         if (dCam < reach) shake = Math.min(ev.bld ? 1.3 : 0.9, shake + (ev.bld ? 0.75 : (ev.big ? 0.45 : 0.18)) * (1 - dCam / reach));
@@ -3685,6 +4718,7 @@ const RENDER = (() => {
           const px = wx + Math.sin(a) * d, pz = wz + Math.cos(a) * d;
           spawnParticle(px, wy + 0.3, pz, px + (Math.random() - 0.5) * 1.5, wy + 2.5 + Math.random() * 2.5, pz + (Math.random() - 0.5) * 1.5, k % 3 ? 0xf97316 : 0x3f3f46, 0.8);
         }
+        addCrater(wx, wz, true);
         flashRing(wx, wy + 0.15, wz, rr);
         flash(wx, wy + 1.5, wz, 1.4);
         const dCam = Math.hypot(wx - camState.x, wz - camState.z);
@@ -3707,6 +4741,7 @@ const RENDER = (() => {
           spawnParticle(px, wy + 0.3, pz, px + (Math.random() - 0.5) * 2, wy + 3 + Math.random() * 3, pz + (Math.random() - 0.5) * 2, k % 3 ? 0xf97316 : 0xfde047, 0.9, 1.3);
         }
         if (Qm.smoke) for (let k = 0; k < Math.round(6 * Qm.smoke); k++) spawnParticle(wx, wy + 0.6, wz, wx + (Math.random() - 0.5) * 2.5, wy + 4 + Math.random() * 2, wz + (Math.random() - 0.5) * 2.5, 0x3f3f46, 2.4, 2.2, 0.55);
+        addCrater(wx, wz, true);
         flashRing(wx, Math.max(0, wy) + 0.15, wz, rr * 1.2);
         flash(wx, wy + 1.5, wz, 1.6);
         addSmokeColumn(wx, wy, wz, 3000);
@@ -3810,14 +4845,16 @@ const RENDER = (() => {
     let m = matCache.get(key);
     if (!m) {
       m = new THREE.MeshStandardMaterial({ color, flatShading: true, roughness: 0.8 });
+      if (color === 0x7dd3fc) { m.roughness = 0.18; m.metalness = 0.45; }
       if (emissive) m.emissive = new THREE.Color(emissive);
+      patchBldMaterial(m, color === 0x7dd3fc ? 1 : 0);
       matCache.set(key, m);
     }
     return m;
   }
   let bldTeamMats = [];
   function bldTeamMat(pid) {
-    if (!bldTeamMats[pid]) bldTeamMats[pid] = new THREE.MeshStandardMaterial({ color: new THREE.Color(SIM.S.players[pid].color), flatShading: true, roughness: 0.7 });
+    if (!bldTeamMats[pid]) { bldTeamMats[pid] = new THREE.MeshStandardMaterial({ color: new THREE.Color(SIM.S.players[pid].color), flatShading: true, roughness: 0.7 }); patchBldMaterial(bldTeamMats[pid], 0); }
     return bldTeamMats[pid];
   }
   // Biểu tượng nhỏ cạnh thanh máu công trình (khi zoom gần) để dễ phân biệt
@@ -3830,6 +4867,134 @@ const RENDER = (() => {
     if (!p) return true;
     const ti = Math.min(MS - 1, Math.max(0, Math.trunc(b.z / 100))) * MS + Math.min(MS - 1, Math.max(0, Math.trunc(b.x / 100)));
     return p.fog[ti] === 2;
+  }
+
+  // ===== Đợt 5: cửa kính phát sáng + vết nứt + đống đổ nát (dùng chung, cache) =====
+  const winTexCache = new Map();
+  function windowTexture(cols, rows) {
+    const key = cols + 'x' + rows;
+    let t = winTexCache.get(key);
+    if (t) return t;
+    const W = 128, H = 128;
+    const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+    const c = cv.getContext('2d');
+    c.fillStyle = '#0b1220'; c.fillRect(0, 0, W, H);
+    const cw = W / cols, chh = H / rows;
+    for (let ry = 0; ry < rows; ry++) for (let rx = 0; rx < cols; rx++) {
+      const lit = Math.random() < 0.55;
+      c.fillStyle = !lit ? '#142033' : (Math.random() < 0.78 ? (Math.random() < 0.5 ? '#fbbf24' : '#fde68a') : '#7dd3fc');
+      c.fillRect(Math.round(rx * cw + 1), Math.round(ry * chh + 1), Math.max(2, Math.round(cw - 2)), Math.max(2, Math.round(chh - 2)));
+    }
+    t = new THREE.CanvasTexture(cv);
+    t.anisotropy = 2;
+    winTexCache.set(key, t);
+    return t;
+  }
+  const winMatCache = new Map();
+  function winMat(cols = 8, rows = 16) {
+    const key = cols + 'x' + rows;
+    let m = winMatCache.get(key);
+    if (!m) {
+      const t = windowTexture(cols, rows);
+      m = new THREE.MeshStandardMaterial({ map: t, emissiveMap: t, emissive: 0xffffff, emissiveIntensity: 0.6, roughness: 0.35, metalness: 0.15 });
+      patchBldMaterial(m, 2);
+      winMatCache.set(key, m);
+    }
+    return m;
+  }
+  const winBandMat = () => winMat(10, 3);
+  let dmgTex = null, dmgMatRef = null, crackGeo = null, rubbleGeo = null;
+  function dmgTexture() {
+    if (dmgTex) return dmgTex;
+    const SZ = 128;
+    const cv = document.createElement('canvas'); cv.width = cv.height = SZ;
+    const c = cv.getContext('2d');
+    // Bồ hóng loang từ chân lên (nhìn rõ mức hư hại trên mặt kính sáng)
+    const grd = c.createLinearGradient(0, SZ, 0, 0);
+    grd.addColorStop(0, 'rgba(8,9,12,0.62)');
+    grd.addColorStop(0.55, 'rgba(8,9,12,0.26)');
+    grd.addColorStop(1, 'rgba(8,9,12,0)');
+    c.fillStyle = grd; c.fillRect(0, 0, SZ, SZ);
+    for (let i = 0; i < 9; i++) {
+      const pts = [];
+      let x = Math.random() * SZ, y = Math.random() * SZ, a = Math.random() * Math.PI * 2;
+      for (let k = 0; k < 8; k++) { pts.push([x, y]); a += (Math.random() - 0.5) * 1.2; x += Math.cos(a) * (6 + Math.random() * 10); y += Math.sin(a) * (6 + Math.random() * 10); }
+      c.lineCap = 'round';
+      c.strokeStyle = 'rgba(8,9,11,0.95)'; c.lineWidth = 2 + Math.random() * 2.5;
+      c.beginPath(); c.moveTo(pts[0][0], pts[0][1]); for (const p of pts) c.lineTo(p[0], p[1]); c.stroke();
+      c.strokeStyle = 'rgba(200,200,194,0.4)'; c.lineWidth = 0.9;
+      c.beginPath(); c.moveTo(pts[0][0] + 1.5, pts[0][1] + 1.5); for (const p of pts) c.lineTo(p[0] + 1.5, p[1] + 1.5); c.stroke();
+    }
+    c.fillStyle = 'rgba(22,16,10,0.5)';
+    for (let i = 0; i < 6; i++) { c.beginPath(); c.arc(Math.random() * SZ, Math.random() * SZ, 6 + Math.random() * 18, 0, Math.PI * 2); c.fill(); }
+    dmgTex = new THREE.CanvasTexture(cv);
+    return dmgTex;
+  }
+  function dmgMat() {
+    if (!dmgMatRef) dmgMatRef = new THREE.MeshBasicMaterial({ map: dmgTexture(), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
+    return dmgMatRef;
+  }
+  // Vết nứt/cháy dán lên 3 mặt chính + mảnh vụn quanh chân công trình (ẩn cho tới khi hư hại)
+  function addDamage(g, W, H, D, y0 = 0, x0 = 0, z0 = 0) {
+    if (!crackGeo) crackGeo = new THREE.PlaneGeometry(1, 1);
+    const mat = dmgMat();
+    const mk = (pw, ph, x, y, z, ry) => {
+      const m = new THREE.Mesh(crackGeo, mat);
+      m.position.set(x0 + x, y, z0 + z); m.rotation.y = ry; m.scale.set(pw, ph, 1);
+      m.visible = false; m.renderOrder = 2; m.castShadow = false; m.receiveShadow = false;
+      g.add(m); return m;
+    };
+    const mats = [
+      mk(W * 0.7, H * 0.6, 0, y0 + H * 0.55, D / 2 + 0.03, 0),
+      mk(W * 0.6, H * 0.55, 0, y0 + H * 0.5, -D / 2 - 0.03, Math.PI),
+      mk(D * 0.6, H * 0.5, W / 2 + 0.03, y0 + H * 0.45, 0, Math.PI / 2)
+    ];
+    if (!rubbleGeo) rubbleGeo = new THREE.DodecahedronGeometry(0.16, 0);
+    const rub = new THREE.Group(); rub.visible = false; g.add(rub);
+    const rubY = Math.max(0.1, y0 + 0.08);
+    for (let k = 0; k < 6; k++) {
+      const ang = Math.random() * Math.PI * 2;
+      const rad = (k < 3 ? 0.4 : 0.9) * Math.max(W, D);
+      const m = new THREE.Mesh(rubbleGeo, stdMat(k % 2 ? 0x3f3f46 : 0x57534e));
+      m.position.set(x0 + Math.cos(ang) * rad, k < 3 ? rubY : 0.12, z0 + Math.sin(ang) * rad);
+      m.scale.setScalar(1 + Math.random() * 1.4);
+      m.rotation.set(Math.random() * 3, Math.random() * 3, 0);
+      rub.add(m);
+    }
+    return { mats, rub };
+  }
+  // Công trình bị phá: ẩn mô hình, dựng đống đổ nát thấp + khói
+  function makeRuin(b, entry) {
+    const w = entry.w, h = entry.h, d = entry.d;
+    const rg = new THREE.Group();
+    const boxg = new THREE.BoxGeometry(1, 1, 1);
+    const dark = stdMat(0x3b3b40), charred = stdMat(0x1f1f22);
+    const mk = (mat, sx, sy, sz, x, y, z, ry, rz) => {
+      const m = new THREE.Mesh(boxg, mat);
+      m.scale.set(sx, sy, sz); m.position.set(x, y, z); m.rotation.set(0, ry || 0, rz || 0);
+      m.castShadow = quality !== 'low'; m.receiveShadow = true; rg.add(m); return m;
+    };
+    mk(dark, w * 0.8, Math.max(0.16, h * 0.14), d * 0.8, 0, Math.max(0.08, h * 0.07), 0, 0.2);
+    mk(dark, w * 0.42, Math.max(0.3, h * 0.28), 0.16, -w * 0.1, Math.max(0.15, h * 0.14), d * 0.26, 0.35, 0.14);
+    mk(charred, 0.14, Math.max(0.4, h * 0.4), 0.14, w * 0.3, Math.max(0.2, h * 0.2), -d * 0.28, 0.5, -0.25);
+    mk(dark, w * 0.28, Math.max(0.35, h * 0.36), d * 0.28, 0.05, Math.max(0.18, h * 0.18), -0.02, 0.3, 0.06);
+    if (!rubbleGeo) rubbleGeo = new THREE.DodecahedronGeometry(0.16, 0);
+    for (let k = 0; k < 8; k++) {
+      const m = new THREE.Mesh(rubbleGeo, stdMat(k % 3 === 0 ? 0x2f2f33 : (k % 2 ? 0x52525b : 0x6b7280)));
+      m.position.set((Math.random() - 0.5) * w, 0.1 + Math.random() * 0.18, (Math.random() - 0.5) * d);
+      m.scale.setScalar(0.9 + Math.random() * 1.6);
+      m.rotation.set(Math.random() * 3, Math.random() * 3, 0);
+      m.castShadow = quality !== 'low'; rg.add(m);
+    }
+    const frag = new THREE.Mesh(boxg, bldTeamMat(b.owner));
+    frag.scale.set(0.4, 0.12, 0.3); frag.position.set(w * 0.22, 0.1, d * 0.2); frag.rotation.y = 0.7; rg.add(frag);
+    const wy = b.type === 'BRIDGE' ? 0.05 : sampleHeight(b.x / 100, b.z / 100);
+    rg.position.set(b.x / 100, wy, b.z / 100);
+    if (b.type !== 'BRIDGE' && b.type !== 'DOCK' && b.rot) rg.rotation.y = -(b.rot | 0) * Math.PI / 2;
+    rg.visible = bldShown(b);
+    bldGroup.add(rg);
+    entry.ruinGroup = rg;
+    addSmokeColumn(b.x / 100, wy, b.z / 100, 7000);
   }
 
   function ensureBldMesh(b) {
@@ -3856,72 +5021,102 @@ const RENDER = (() => {
 
     switch (b.type) {
       case 'CAP': {
-        // Thủ đô: thành trì 4 tháp góc + tường đá + toà chính mái nhọn
-        w = 3.4; h = 3.1; d = 3.4;
-        slab(4.2, 4.2);
-        T(box(2.0, 2.1, 2.0), 0, 1.05, 0);
-        D(cone(1.6, 1.0), ROOF, 0, 2.6, 0, Math.PI / 4);
-        for (const sx of [-1.45, 1.45]) for (const sz of [-1.45, 1.45]) {
-          T(cyl(0.36, 0.42, 2.4), sx, 1.2, sz);
-          D(cone(0.52, 0.7, 8), 0x7f1d1d, sx, 2.75, sz);
-        }
-        for (const sg of [-1, 1]) { D(box(2.6, 1.0, 0.22), STONE, 0, 0.5, sg * 1.45); D(box(0.22, 1.0, 2.6), STONE, sg * 1.45, 0.5, 0); }
-        D(box(0.7, 0.8, 0.08), DOOR, 0, 0.4, 1.58);
-        for (let k = -1; k <= 1; k++) D(box(0.25, 0.3, 0.05), 0xfde68a, k * 0.55, 1.5, 1.02, 0, false);
+        // 1.0.6 Đợt 5 — Thủ đô: toà tháp kính hiện đại trên bệ đá, cửa sổ phát sáng, đèn hiệu đỏ
+        w = 3.6; h = 7.2; d = 3.6;
+        slab(4.8, 4.8);
+        T(box(3.8, 1.0, 3.8), 0, 0.5, 0);
+        D(box(3.95, 0.14, 3.95), ROOF, 0, 1.06, 0);
+        D(box(1.5, 0.1, 1.0), ROOF, 0, 1.22, 1.95);
+        D(box(0.9, 0.8, 0.08), DOOR, 0, 0.55, 1.93);
+        add(box(2.2, 5.6, 2.2), winMat(), 0, 3.86, 0);
+        for (const sx of [-1.12, 1.12]) for (const sz of [-1.12, 1.12]) T(box(0.16, 5.6, 0.16), sx, 3.86, sz);
+        for (const yy of [1.75, 4.35, 6.55]) D(box(2.36, 0.14, 2.36), ROOF, 0, yy, 0);
+        T(box(2.5, 0.55, 2.5), 0, 6.95, 0);
+        D(box(0.08, 1.5, 0.08), 0x9ca3af, 0, 7.9, 0);
+        add(new THREE.SphereGeometry(0.09, 6, 4), stdMat(0xff3b30, 0x7f1d1d), 0, 8.7, 0, 0, false);
         break;
       }
       case 'ALT_CAP': {
-        w = 3.0; h = 2.5; d = 3.0;
-        slab(3.6, 3.6);
-        T(box(1.7, 1.7, 1.7), 0, 0.85, 0);
-        D(cone(1.35, 0.8), ROOF, 0, 2.1, 0, Math.PI / 4);
-        for (const sg of [-1, 1]) { T(cyl(0.3, 0.36, 2.0), sg * 1.15, 1.0, sg * 1.15); D(cone(0.44, 0.6, 8), 0x7f1d1d, sg * 1.15, 2.3, sg * 1.15); }
-        D(box(2.3, 0.7, 0.18), STONE, 0, 0.35, 1.2); D(box(2.3, 0.7, 0.18), STONE, 0, 0.35, -1.2);
-        D(box(0.5, 0.6, 0.06), DOOR, 0, 0.3, 0.88);
+        // 1.0.6 Đợt 5 — Tổng hành dinh dự phòng: boong-ke 2 tầng, dải kính sáng, 2 tháp gác + ăng-ten
+        w = 3.0; h = 3.2; d = 3.0;
+        slab(3.8, 3.8);
+        T(box(2.8, 0.8, 2.8), 0, 0.4, 0);
+        D(box(2.9, 0.1, 2.9), ROOF, 0, 0.82, 0);
+        add(box(2.4, 0.55, 2.4), winBandMat(), 0, 1.16, 0);
+        T(box(2.5, 0.75, 2.5), 0, 1.82, 0);
+        D(box(2.7, 0.1, 2.7), ROOF, 0, 2.24, 0);
+        D(box(0.7, 0.55, 0.06), DOOR, 0, 0.28, 1.43);
+        for (const sg of [-1, 1]) { T(cyl(0.22, 0.26, 1.4, 6), sg * 1.15, 2.9, 1.05); D(cone(0.34, 0.4, 6), 0x7f1d1d, sg * 1.15, 3.8, 1.05); }
+        D(cyl(0.04, 0.04, 1.5, 5), 0x9ca3af, 0.85, 3.2, -0.85);
+        D(box(0.05, 0.05, 0.7), 0x9ca3af, 0.85, 3.9, -0.55, Math.PI / 5, false);
         break;
       }
       case 'BAR': {
-        // Trại lính: nhà vòm dài màu olive + bao cát phía trước
-        w = 3.0; h = 1.7; d = 1.8;
-        slab(3.4, 2.4);
-        T(box(2.8, 0.9, 1.5), 0, 0.45, 0);
-        const rf = D(halfCyl(0.78, 2.95), 0x4d5d3a, 0, 0.9, 0); rf.rotation.z = Math.PI / 2;
-        D(box(0.5, 0.62, 0.06), DOOR, 0, 0.31, 0.78);
-        for (let k = -2; k <= 2; k++) if (k !== 0) D(box(0.48, 0.22, 0.3), 0xc2a878, k * 0.55, 0.11, 1.15);
-        D(box(0.42, 0.2, 0.28), 0xb39a6b, -0.82, 0.32, 1.15);
+        // 1.0.6 Đợt 5 — Trại lính hiện đại: 2 tầng mái bằng, dải cửa kính sáng, sân tập + bao cát
+        w = 3.2; h = 2.0; d = 2.4;
+        slab(3.8, 3.0);
+        T(box(2.9, 0.55, 1.6), 0, 0.28, -0.5);
+        T(box(2.9, 0.95, 1.45), 0, 1.0, -0.55);
+        add(box(2.5, 0.42, 0.06), winBandMat(), 0, 1.06, 0.19);
+        add(box(2.5, 0.3, 0.06), winBandMat(), 0, 0.34, 0.31);
+        add(box(2.5, 0.42, 0.06), winBandMat(), 0, 1.06, -1.29);
+        D(box(3.1, 0.12, 1.7), ROOF, 0, 1.55, -0.55);
+        D(box(0.55, 0.55, 0.06), DOOR, -0.95, 0.28, -0.49);
+        D(box(1.0, 0.06, 1.1), ROOF, 0.9, 1.5, 1.0);
+        for (const sx of [0.5, 1.3]) D(cyl(0.04, 0.04, 1.3, 5), 0x9ca3af, sx, 0.75, 1.5);
+        for (let k = -2; k <= 2; k++) D(box(0.48, 0.22, 0.3), k % 2 ? 0xb39a6b : 0xc2a878, k * 0.55, 0.11, 1.72);
+        D(box(0.9, 0.08, 0.6), 0x57534e, -1.1, 0.06, 1.6, 0, false);
+        D(box(0.05, 0.7, 0.05), 0x71717a, -1.4, 0.35, 1.6); D(box(0.05, 0.7, 0.05), 0x71717a, -0.8, 0.35, 1.6);
+        D(box(0.62, 0.05, 0.05), 0x71717a, -1.1, 0.68, 1.6, 0, false);
         break;
       }
       case 'FAC': {
-        // Xưởng xe: nhà xưởng mái răng cưa + ống khói sọc đỏ + cửa cuốn
-        w = 3.0; h = 1.8; d = 2.5;
-        slab(3.5, 3.0);
-        T(box(3.0, 1.3, 2.4), 0, 0.65, 0);
+        // 1.0.6 Đợt 5 — Nhà máy: xưởng lớn mái răng cưa, dải kính sáng, cửa cuốn đôi, ống khói sọc phe
+        w = 3.2; h = 2.3; d = 2.6;
+        slab(3.8, 3.2);
+        T(box(3.1, 1.4, 2.5), 0, 0.7, 0);
         for (let k = 0; k < 3; k++) {
-          const sw = D(box(1.05, 0.12, 2.4), 0x64748b, -1.0 + k * 1.0, 1.48, 0); sw.rotation.z = 0.45;
-          D(box(0.06, 0.42, 2.3), GLASS, -0.55 + k * 1.0, 1.5, 0, 0, false);
+          const sw = D(box(1.05, 0.12, 2.5), 0x64748b, -1.0 + k * 1.0, 1.62, 0); sw.rotation.z = 0.45;
+          D(box(0.05, 0.44, 2.3), GLASS, -0.56 + k * 1.0, 1.63, 0, 0, false);
         }
-        D(cyl(0.17, 0.24, 2.4), 0x52525b, 1.15, 1.9, -0.85);
-        D(cyl(0.2, 0.2, 0.18), 0xdc2626, 1.15, 2.6, -0.85);
-        D(box(1.3, 0.95, 0.06), DARK, -0.4, 0.48, 1.23);
-        D(box(1.3, 0.06, 0.07), 0xfacc15, -0.4, 0.98, 1.24, 0, false);
+        D(box(1.15, 1.0, 0.06), DARK, -0.8, 0.5, 1.28);
+        D(box(1.15, 1.0, 0.06), DARK, 0.55, 0.5, 1.28);
+        D(box(2.4, 0.05, 0.07), 0xfacc15, -0.15, 1.03, 1.29, 0, false);
+        D(cyl(0.16, 0.24, 2.8), 0x52525b, 1.3, 2.1, -0.95);
+        T(cyl(0.21, 0.21, 0.3), 1.3, 2.9, -0.95);
+        add(new THREE.SphereGeometry(0.08, 6, 4), stdMat(0xff3b30, 0x7f1d1d), 1.3, 3.55, -0.95, 0, false);
+        D(cyl(0.35, 0.35, 1.1, 10), 0x94a3b8, -1.35, 0.55, -0.95);
         break;
       }
       case 'AIRF': {
-        // Sân bay: nền + đường băng + đài kiểm soát + nhà chứa máy bay
-        w = 3.6; h = 0.7; d = 2.4;
-        T(box(3.4, 0.3, 2.0), 0, 0.15, 0);
-        D(box(4.8, 0.05, 0.8), 0x27272a, 0, 0.33, d * 0.75, 0, false);
-        for (let k = -3; k <= 3; k++) D(box(0.35, 0.06, 0.07), 0xf8fafc, k * 0.65, 0.36, d * 0.75, 0, false);
-        D(cyl(0.16, 0.2, 1.6), 0xe5e7eb, -1.4, 1.1, -0.6);
-        D(cyl(0.34, 0.3, 0.32, 8), GLASS, -1.4, 2.0, -0.6);
-        D(cone(0.36, 0.2, 8), ROOF, -1.4, 2.26, -0.6);
-        const hg = D(halfCyl(0.6, 1.3), 0x94a3b8, 0.5, 0.3, -0.45); hg.rotation.z = Math.PI / 2; hg.rotation.y = Math.PI / 2;
+        // 1.0.6 Đợt 5 — Sân bay: đường băng có đèn viền + nhà ga kính + tháp điều khiển + hangar
+        w = 4.2; h = 1.0; d = 2.8;
+        T(box(4.0, 0.3, 2.4), 0, 0.15, 0);
+        D(box(5.4, 0.05, 0.9), 0x27272a, 0, 0.33, d * 0.72, 0, false);
+        for (let k = -4; k <= 4; k++) D(box(0.3, 0.06, 0.07), 0xf8fafc, k * 0.6, 0.36, d * 0.72, 0, false);
+        for (let k = -3; k <= 3; k++) for (const sg of [-1, 1]) add(new THREE.SphereGeometry(0.05, 4, 3), stdMat(0xfde047, 0x8a6a00), k * 0.75, 0.38, d * 0.72 + sg * 0.5, 0, false);
+        T(box(2.0, 0.9, 1.2), 0.9, 0.45, -0.45);
+        add(box(1.7, 0.55, 0.05), winBandMat(), 0.9, 0.48, 0.16);
+        D(box(2.2, 0.1, 1.35), ROOF, 0.9, 0.95, -0.45);
+        D(box(0.05, 0.55, 1.1), GLASS, -0.15, 0.45, -0.45, 0, false);
+        D(cyl(0.16, 0.22, 1.9), 0xe5e7eb, -1.5, 1.25, -0.75);
+        add(cyl(0.4, 0.34, 0.42, 8), winMat(6, 2), -1.5, 2.35, -0.75);
+        D(cone(0.42, 0.22, 8), ROOF, -1.5, 2.67, -0.75);
+        add(new THREE.SphereGeometry(0.06, 4, 3), stdMat(0xff3b30, 0x7f1d1d), -1.5, 2.83, -0.75, 0, false);
+        const hg = D(halfCyl(0.62, 1.4), 0x94a3b8, -0.5, 0.3, -1.25); hg.rotation.z = Math.PI / 2; hg.rotation.y = Math.PI / 2;
         break;
       }
       case 'DOCK': {
-        w = 2.8; h = 1.2; d = 2.2;
-        T(box(2.8, 1.0, 2.2), 0, 0.5, 0);
-        D(box(2.4, 0.3, 1.9), ROOF, 0, 1.15, 0);
+        // 1.0.6 Đợt 5 — Cảng: nhà kho kính + cầu tàu + cần cẩu giàn + thân tàu đang đóng
+        w = 3.0; h = 1.4; d = 2.4;
+        T(box(2.8, 1.0, 2.0), 0, 0.5, 0);
+        D(box(2.95, 0.12, 2.15), ROOF, 0, 1.06, 0);
+        add(box(2.2, 0.4, 0.05), winBandMat(), 0, 0.72, 1.01);
+        D(box(1.1, 0.85, 0.05), DARK, -0.6, 0.43, 1.02);
+        D(box(0.55, 0.18, 1.9), 0x64748b, -1.25, 0.18, -0.6);
+        D(box(0.42, 0.42, 1.5), 0x94a3b8, -1.25, 0.45, -0.6);
+        D(box(0.3, 0.2, 0.7), 0xcbd5e1, -1.25, 0.72, 0.05);
+        for (let k = -1; k <= 1; k++) D(box(0.8, 0.06, 0.06), 0x71717a, -1.25, 0.62, -0.6 + k * 0.5);
         let best = null;
         const cx = Math.trunc(b.x / 100), cz = Math.trunc(b.z / 100);
         for (let r = 1; r <= 5 && !best; r++) for (let dz = -r; dz <= r && !best; dz++) for (let dx = -r; dx <= r; dx++) {
@@ -3932,9 +5127,10 @@ const RENDER = (() => {
         const pier = new THREE.Group();
         const plank = new THREE.Mesh(box(0.8, 0.12, 3.2), stdMat(0x8b6b3d)); plank.position.set(0, 0.05, 2.2); pier.add(plank);
         for (let k = 0; k < 4; k++) { const post = new THREE.Mesh(cyl(0.06, 0.06, 0.8, 5), stdMat(POST)); post.position.set(k % 2 ? 0.38 : -0.38, -0.25, 1.2 + Math.trunc(k / 2) * 1.8); pier.add(post); }
-        const mast = new THREE.Mesh(box(0.16, 2.4, 0.16), stdMat(0xf59e0b)); mast.position.set(0.9, h + 1.0, 0.6); mast.castShadow = true; pier.add(mast);
-        const arm = new THREE.Mesh(box(0.12, 0.12, 2.2), stdMat(0xf59e0b)); arm.position.set(0.9, h + 2.2, 1.4); arm.castShadow = true; pier.add(arm);
-        const hook = new THREE.Mesh(box(0.03, 0.8, 0.03), stdMat(DARK)); hook.position.set(0.9, h + 1.75, 2.4); pier.add(hook);
+        const mast = new THREE.Mesh(box(0.16, 2.8, 0.16), stdMat(0xf59e0b)); mast.position.set(0.9, h + 1.2, 0.6); mast.castShadow = true; pier.add(mast);
+        const arm = new THREE.Mesh(box(0.12, 0.12, 2.6), stdMat(0xf59e0b)); arm.position.set(0.9, h + 2.6, 1.5); arm.castShadow = true; pier.add(arm);
+        const hook = new THREE.Mesh(box(0.03, 0.9, 0.03), stdMat(DARK)); hook.position.set(0.9, h + 2.1, 2.7); pier.add(hook);
+        const cab = new THREE.Mesh(box(0.34, 0.3, 0.3), stdMat(0x7dd3fc)); cab.position.set(0.9, h + 2.35, 0.9); cab.castShadow = true; pier.add(cab);
         pier.rotation.y = ang; g.add(pier);
         break;
       }
@@ -4071,15 +5267,20 @@ const RENDER = (() => {
         break;
       }
       case 'REF': {
-        // Nhà máy xăng dầu: bồn bạc + tháp chưng cất cao có ngọn lửa
-        w = 2.4; h = 1.4; d = 2.0;
-        slab(2.8, 2.4);
-        T(box(2.4, 0.9, 2.0), 0, 0.45, 0);
-        D(cyl(0.45, 0.45, 1.3, 12), 0xcbd5e1, -0.6, 1.55, 0.45);
-        D(cyl(0.45, 0.45, 1.3, 12), 0xcbd5e1, -0.6, 1.55, -0.5);
-        D(cyl(0.18, 0.24, 2.8), 0x52525b, 0.75, 2.3, 0.2);
-        add(cone(0.13, 0.35, 6), stdMat(0xf97316, 0xc2410c), 0.75, 3.85, 0.2, 0, false);
-        D(box(1.4, 0.08, 0.08), 0x71717a, 0.05, 1.1, 0.2);
+        // 1.0.6 Đợt 5 — Nhà máy lọc dầu: tháp chưng cất, bồn cầu, giàn ống, nhà điều khiển kính, đuốc đốt
+        w = 3.0; h = 2.0; d = 2.4;
+        slab(3.4, 2.8);
+        T(box(2.6, 0.9, 1.8), 0, 0.45, 0);
+        add(box(1.2, 0.4, 0.05), winBandMat(), 0.3, 0.62, 0.91);
+        D(cyl(0.2, 0.3, 2.6, 10), 0xb6c2cf, -0.9, 1.9, -0.35);
+        D(cyl(0.28, 0.28, 0.12, 10), 0x71717a, -0.9, 3.22, -0.35);
+        add(new THREE.SphereGeometry(0.45, 10, 8), stdMat(0xe2e8f0), 0.85, 1.35, -0.55);
+        D(cyl(0.06, 0.06, 0.7, 5), 0x71717a, 0.85, 0.55, -0.55);
+        D(box(2.2, 0.08, 0.08), 0x71717a, 0, 1.0, 0.45);
+        D(box(0.08, 0.7, 0.08), 0x71717a, -1.0, 0.75, 0.45);
+        D(box(0.08, 0.7, 0.08), 0x71717a, 1.0, 0.75, 0.45);
+        D(cyl(0.09, 0.13, 3.0), 0x52525b, 1.45, 2.2, 0.65);
+        add(cone(0.14, 0.4, 6), stdMat(0xf97316, 0xc2410c), 1.45, 3.9, 0.65, 0, false);
         break;
       }
       case 'LUM': {
@@ -4135,7 +5336,8 @@ const RENDER = (() => {
         w = 2.4; h = 3.0; d = 2.2;
         slab(2.8, 2.6);
         T(box(1.8, 2.6, 1.6), 0, 1.3, 0);
-        for (let fl = 0; fl < 4; fl++) for (let k = -1; k <= 1; k++) D(box(0.3, 0.28, 0.04), 0x93c5fd, k * 0.5, 0.5 + fl * 0.55, 0.82, 0, false);
+        add(box(1.25, 2.1, 0.05), winMat(), 0, 1.35, 0.82, 0, false);
+        add(box(1.0, 1.9, 0.05), winMat(), -0.92, 1.3, 0, Math.PI / 2, false);
         D(cyl(0.6, 0.7, 0.3, 10), 0xe5e7eb, 0, 2.75, 0);
         add(new THREE.SphereGeometry(0.5, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2), stdMat(0xfacc15, 0x7a5a00), 0, 2.9, 0);
         break;
@@ -4163,10 +5365,9 @@ const RENDER = (() => {
         slab(2.6, 2.3);
         T(box(2.0, 2.8, 1.8), 0, 1.4, 0);
         D(box(2.1, 0.12, 1.9), ROOF, 0, 2.86, 0);
-        for (let fl = 0; fl < 4; fl++) for (let k = -1; k <= 1; k++) {
-          D(box(0.32, 0.3, 0.04), 0xfde68a, k * 0.62, 0.45 + fl * 0.6, 0.92, 0, false);
-          D(box(0.32, 0.3, 0.04), 0xfde68a, k * 0.62, 0.45 + fl * 0.6, -0.92, 0, false);
-        }
+        add(box(1.1, 2.2, 0.05), winMat(), 0, 1.45, 0.92, 0, false);
+        add(box(1.1, 2.2, 0.05), winMat(), 0, 1.45, -0.92, 0, false);
+        add(box(1.1, 2.2, 0.05), winMat(), 1.02, 1.45, 0, Math.PI / 2, false);
         D(cyl(0.25, 0.25, 0.4, 8), 0x9ca3af, 0.5, 3.1, 0.3);
         break;
       }
@@ -4180,8 +5381,12 @@ const RENDER = (() => {
     let flagMesh = null, flagY0 = h;
     if (['CAP', 'ALT_CAP', 'BAR', 'FAC', 'AIRF', 'DOCK', 'TWR', 'AA', 'ECO', 'MOD'].includes(b.type)) {
       let px = w * 0.35, pz = d * 0.35;
-      if (b.type === 'CAP') { px = 0; pz = 0; flagY0 = 3.0; }
-      else if (b.type === 'ALT_CAP') { px = 0; pz = 0; flagY0 = 2.4; }
+      if (b.type === 'CAP') { px = 0; pz = 0; flagY0 = 7.25; }
+      else if (b.type === 'ALT_CAP') { px = 0; pz = 0; flagY0 = 2.3; }
+      else if (b.type === 'BAR') { px = 1.2; pz = -0.5; flagY0 = 1.6; }
+      else if (b.type === 'FAC') { px = -1.2; pz = -0.6; flagY0 = 1.75; }
+      else if (b.type === 'AIRF') { px = 1.7; pz = -0.45; flagY0 = 1.0; }
+      else if (b.type === 'DOCK') { px = 1.1; pz = -0.7; flagY0 = 1.1; }
       else if (b.type === 'TWR') { px = 0.7; pz = -0.7; flagY0 = 3.3; }
       const pole = add(cyl(0.06, 0.06, 2.4, 6), stdMat(0xe2e8f0), px, flagY0 + 1.2, pz);
       pole.castShadow = false;
@@ -4190,11 +5395,22 @@ const RENDER = (() => {
       g.add(flagMesh);
     }
 
+    // 1.0.6 Đợt 5: vết nứt/cháy theo mức hư hại (kích thước khối nhà chính)
+    const DMG_BOX = b.type === 'CAP' ? [2.24, 5.4, 2.24, 1.1]
+      : b.type === 'ALT_CAP' ? [2.5, 1.7, 2.5, 0.85]
+      : b.type === 'BAR' ? [2.9, 1.15, 1.5, 0.5, 0, -0.55]
+      : b.type === 'FAC' ? [3.1, 1.35, 2.5, 0]
+      : b.type === 'AIRF' ? [2.0, 0.8, 1.2, 0.2, 0.9, -0.45]
+      : b.type === 'DOCK' ? [2.8, 0.95, 2.0, 0]
+      : b.type === 'REF' ? [2.6, 0.85, 1.8, 0]
+      : (['BRIDGE', 'WIRE'].includes(b.type) || h < 1.0) ? null : [w * 1.02, h * 0.7, d * 1.02, h * 0.12];
+
     const wy = b.type === 'BRIDGE' ? 0.05 : sampleHeight(b.x / 100, b.z / 100);
     g.position.set(b.x / 100, wy, b.z / 100);
     if (b.type !== 'BRIDGE' && b.type !== 'DOCK' && b.rot) g.rotation.y = -(b.rot | 0) * Math.PI / 2;
     bldGroup.add(g);
-    const entry = { group: g, teamMeshes, flagMesh, flagY0, h, w, d, lastOwner: b.owner, lvl: 1, turret };
+    const dmg = DMG_BOX ? addDamage(g, DMG_BOX[0], DMG_BOX[1], DMG_BOX[2], DMG_BOX[3], DMG_BOX[4] || 0, DMG_BOX[5] || 0) : null;
+    const entry = { group: g, teamMeshes, flagMesh, flagY0, h, w, d, lastOwner: b.owner, lvl: 1, turret, dmg, dmgLvl: -1, dead: false, ruinGroup: null };
     bldMeshes.set(b.id, entry);
     return entry;
   }
@@ -4211,11 +5427,11 @@ const RENDER = (() => {
       camState.z + Math.cos(camState.yaw) * horDist
     );
     camera.lookAt(camState.x, 0, camState.z);
-    dirLight.position.set(camState.x + 30, 60, camState.z + 22);
+    dirLight.position.set(camState.x + 40, 52, camState.z + 24);
     dirLight.target.position.set(camState.x, 0, camState.z);
     dirLight.target.updateMatrixWorld();
     if (sky) sky.position.set(camState.x, 0, camState.z);
-    scene.fog.near = camState.dist * 1.8; scene.fog.far = camState.dist * 5.5;
+    scene.fog.near = Math.max(45, camState.dist * 2.2); scene.fog.far = scene.fog.near + 150;
     if (shake > 0.01) {
       camera.position.x += (Math.random() - 0.5) * shake;
       camera.position.y += (Math.random() - 0.5) * shake * 0.6;
@@ -4246,6 +5462,8 @@ const RENDER = (() => {
       const iyaw = u.turretYaw / 100;
       const spec = CONFIG.UNITS[u.type];
       const pCol = new THREE.Color(SIM.S.players[u.owner].color);
+      // Lệch nhẹ sắc độ theo từng đơn vị để đội hình đỡ trùng lặp
+      { const j1 = Math.abs(Math.sin(u.id * 12.9898) * 43758.5453) % 1, j2 = Math.abs(Math.sin(u.id * 78.233) * 43758.5453) % 1; pCol.offsetHSL((j1 - 0.5) * 0.014, (j2 - 0.5) * 0.06, (j1 - 0.42) * 0.09); }
 
       const isMoving = u.orders.length > 0 && !u.hold;
       // Công binh đang thi công: cúi gập theo nhịp búa + tia lửa
@@ -4336,13 +5554,29 @@ const RENDER = (() => {
 
     const activeBldIds = new Set(SIM.S.blds.map(b => b.id));
     for (const [id, m] of bldMeshes) {
-      if (!activeBldIds.has(id)) { bldGroup.remove(m.group); bldMeshes.delete(id); }
+      if (!activeBldIds.has(id)) {
+        bldGroup.remove(m.group);
+        if (m.ruinGroup) bldGroup.remove(m.ruinGroup);
+        bldMeshes.delete(id);
+      }
     }
     for (let i = 0; i < SIM.S.blds.length; i++) {
       const b = SIM.S.blds[i];
       const entry = ensureBldMesh(b);
-      entry.group.visible = bldShown(b);
-      if (!entry.group.visible) continue;
+      const shown = bldShown(b);
+      // Công trình bị phá: thay bằng đống đổ nát (vẫn giữ cờ/thanh máu nếu còn trong tầm nhìn)
+      if (b.hp <= 0) {
+        if (!entry.dead) { entry.dead = true; if (!entry.ruinGroup) makeRuin(b, entry); }
+        entry.group.visible = false;
+        if (entry.ruinGroup) entry.ruinGroup.visible = shown;
+        continue;
+      }
+      if (entry.dead) {
+        entry.dead = false;
+        if (entry.ruinGroup) { bldGroup.remove(entry.ruinGroup); entry.ruinGroup = null; }
+      }
+      entry.group.visible = shown;
+      if (!shown) continue;
       entry.group.scale.y = Math.max(0.15, b.prog / b.maxProg);
       if (entry.lastOwner !== b.owner) {
         entry.lastOwner = b.owner;
@@ -4366,6 +5600,19 @@ const RENDER = (() => {
       if (b.type === 'CAP' && b.unrest > 450 && Math.random() < 0.15) {
         const wy = sampleHeight(b.x / 100, b.z / 100);
         spawnParticle(b.x / 100 + (Math.random() - 0.5) * 2, wy + 1.5, b.z / 100 + (Math.random() - 0.5) * 2, b.x / 100, wy + 4.5, b.z / 100, 0xf97316, 0.8);
+      }
+      // Vết nứt/cháy + mảnh vụn theo mức máu (tắt ở mức thấp)
+      if (entry.dmg) {
+        const r = b.hp / b.maxHp;
+        const lvl = b.prog < b.maxProg ? 0 : (r <= 0.35 ? 2 : r <= 0.75 ? 1 : 0);
+        const key = lvl + (quality === 'low' ? 4 : 0);
+        if (entry.dmgLvl !== key) {
+          entry.dmgLvl = key;
+          const showC = lvl >= 1 && quality !== 'low';
+          for (const m of entry.dmg.mats) m.visible = showC;
+          entry.dmg.rub.visible = lvl >= 2 && quality !== 'low';
+          entry.group.rotation.z = (lvl >= 2 && quality !== 'low') ? 0.035 : 0;
+        }
       }
     }
     // Mỏ/trại: chỉ hiện khi đã khám phá; chủ & cờ chỉ cập nhật khi đang nhìn thấy (ngoài tầm nhìn: giữ trạng thái thấy lần cuối)
@@ -4425,22 +5672,14 @@ const RENDER = (() => {
     // Đèn chớp nổ tắt dần
     for (const f of flashLights) { if (f.life > 0) { f.life -= 0.016; f.L.intensity = Math.max(0, f.life) * 14; } }
 
-    // Sóng nước
-    if (waterMesh && waterMesh.userData.animate) {
-      const wp = waterMesh.geometry.attributes.position;
-      const tt = now * 0.0016;
-      for (let i = 0; i < wp.count; i++) {
-        const bx = waterBase[i * 3], bz = waterBase[i * 3 + 2];
-        wp.array[i * 3 + 1] = Math.sin(bx * 0.9 + tt) * 0.05 + Math.cos(bz * 0.7 + tt * 1.3) * 0.05;
-      }
-      wp.needsUpdate = true;
-      waterMesh.geometry.computeVertexNormals();
-    }
+    // Sóng nước chạy hoàn toàn trong shader (rẻ hơn cập nhật đỉnh + tính lại normal mỗi frame)
+    if (waterMesh && waterMesh.material.uniforms) waterMesh.material.uniforms.uTime.value = now * 0.001;
 
     // Khói & lửa ở công trình hư hại
     if (quality !== 'low') {
       for (let i = 0; i < SIM.S.blds.length; i++) {
         const b = SIM.S.blds[i];
+        if (b.hp <= 0) continue;   // đã thành đống đổ nát: khói tắt dần do makeRuin phát
         const r = b.hp / b.maxHp;
         if (b.prog < b.maxProg || r > 0.5 || Math.random() > (r < 0.25 ? 0.12 : 0.05)) continue;
         const tx = Math.min((MS - 1), Math.trunc(b.x / 100)), tz = Math.min((MS - 1), Math.trunc(b.z / 100));
@@ -4456,6 +5695,17 @@ const RENDER = (() => {
     renderer.render(scene, camera);
     draw2DOverlay();
     UI.updateHUD();
+    // HUD FPS / draw call (phím F)
+    statFrames++;
+    const hudNow = performance.now();
+    if (hudNow - statT >= 500) {
+      if (hudOn) {
+        lastFps = Math.round(statFrames * 1000 / (hudNow - statT));
+        const el = document.getElementById('perfHud');
+        if (el) el.textContent = 'FPS ' + lastFps + ' | Calls ' + renderer.info.render.calls + ' | Tris ' + (renderer.info.render.triangles / 1000).toFixed(1) + 'k | ' + quality.toUpperCase();
+      }
+      statFrames = 0; statT = hudNow;
+    }
   }
 
   // Vòng tầm bắn: tháp/thủ đô đang chọn, quân đang chọn (tối đa vài loại), khi đặt tháp thì hiện mọi tháp của mình,
@@ -4549,7 +5799,8 @@ const RENDER = (() => {
       if (!bldShown(b)) continue;
 
       const wy = sampleHeight(b.x / 100, b.z / 100);
-      v.set(b.x / 100, wy + 3.2, b.z / 100).project(camera);
+      const labelY = b.type === 'CAP' ? 8.6 : b.type === 'ALT_CAP' ? 4.2 : b.type === 'ECO' || b.type === 'APT' ? 3.9 : 3.2;
+      v.set(b.x / 100, wy + labelY, b.z / 100).project(camera);
       if (v.z > 1) continue;
       const sx = (v.x * 0.5 + 0.5) * ov.width;
       const sy = (-v.y * 0.5 + 0.5) * ov.height;
@@ -4719,7 +5970,7 @@ const RENDER = (() => {
       for (let k = 0; k < u.orders.length && prev; k++) {
         const o = u.orders[k];
         let tx = o.x, tz = o.z;
-        if ((o.t === 'ATK' || o.t === 'BOARD') && o.tid !== -1) { const e = SIM.S.units.find(q => q.id === o.tid) || SIM.S.blds.find(q => q.id === o.tid); if (e) { tx = e.x; tz = e.z; } }
+        if ((o.t === 'ATK' || o.t === 'BOARD' || o.t === 'AMOVE') && o.tid !== -1) { const e = SIM.S.units.find(q => q.id === o.tid) || SIM.S.blds.find(q => q.id === o.tid); if (e) { tx = e.x; tz = e.z; } }
         if (o.t === 'RTB') { const af = SIM.S.blds.find(q => q.id === u.home); if (af) { tx = af.x; tz = af.z; } else continue; }
         const nxt = proj(tx, tz, 0.15);
         if (!nxt) break;
@@ -4727,7 +5978,17 @@ const RENDER = (() => {
         ctx.strokeStyle = col; ctx.lineWidth = 1.5; ctx.globalAlpha = 0.8;
         ctx.beginPath(); ctx.moveTo(prev.x, prev.y); ctx.lineTo(nxt.x, nxt.y); ctx.stroke();
         ctx.globalAlpha = 1;
-        if (k === u.orders.length - 1 && !o.wp) { ctx.setLineDash([]); drawFlag(nxt, col); ctx.setLineDash([6, 5]); }
+        if (k === u.orders.length - 1 && !o.wp) {
+          ctx.setLineDash([]); drawFlag(nxt, col); ctx.setLineDash([6, 5]);
+          if (o.t === 'AMOVE') {
+            // Vòng đích nhấp nháy đỏ (phân biệt với MOVE xanh)
+            const blink = Math.floor(performance.now() / 350) % 2 === 0;
+            ctx.strokeStyle = blink ? '#ef4444' : '#f87171';
+            ctx.lineWidth = 2.5; ctx.globalAlpha = blink ? 1 : 0.55;
+            ctx.beginPath(); ctx.ellipse(nxt.x, nxt.y, 24, 14, 0, 0, Math.PI * 2); ctx.stroke();
+            ctx.globalAlpha = 1;
+          }
+        }
         else { ctx.fillStyle = col; ctx.beginPath(); ctx.arc(nxt.x, nxt.y, 3, 0, Math.PI * 2); ctx.fill(); }
         if (o.t === 'ABIL' && CONFIG.ABIL[u.type]) {
           const edge = proj(tx + CONFIG.ABIL[u.type].r, tz, 0.15);
@@ -4828,7 +6089,7 @@ const RENDER = (() => {
     return { x: (v.x * 0.5 + 0.5) * window.innerWidth, y: (-v.y * 0.5 + 0.5) * window.innerHeight };
   }
 
-  return { init, setQuality, getQuality: () => quality, initWorld, onTick, screenToWorld, worldToScreen, camState, getGhosts: () => ghostMesh, getBlips, getAbilRing: () => abilRing, sampleHeight, bldShown };
+  return { init, setQuality, getQuality: () => quality, initWorld, onTick, screenToWorld, worldToScreen, camState, getGhosts: () => ghostMesh, getBlips, getAbilRing: () => abilRing, sampleHeight, bldShown, toggleStats, getDebug };
 })();
 
 //== INPUT ==
@@ -4921,7 +6182,8 @@ const INPUT = (() => {
           return;
         }
         if (mode === 'AMOVE') {
-          issueMoveOrAttack('AMOVE', wp, e.shiftKey);
+          const hit = enemyAtPoint(wp);
+          issueMoveOrAttack('AMOVE', wp, e.shiftKey, hit ? hit.id : -1);
           setMode('NORMAL');
           return;
         }
@@ -4990,7 +6252,7 @@ const INPUT = (() => {
     });
 
     window.addEventListener('mouseup', e => {
-      if (e.button === 1 && panStart) { panStart = null; document.body.style.cursor = mode === 'NORMAL' ? 'default' : 'crosshair'; }
+      if (e.button === 1 && panStart) { panStart = null; applyCursor(); }
       if (e.button === 0 && dragStart) {
         selBox.style.display = 'none';
         const dx = Math.abs(e.clientX - dragStart.x), dy = Math.abs(e.clientY - dragStart.y);
@@ -5111,6 +6373,7 @@ const INPUT = (() => {
 
       if (e.code === 'KeyA') {
         // A: tấn công-di chuyển (bấm chuột trái chọn điểm) • A A (nhấn 2 lần nhanh): tự tìm & đánh mục tiêu lân cận
+        if (!selectedUnits.size) { UI.pushAlert('⚔ Hãy chọn quân trước khi bấm A (Tấn công-di chuyển)', null); return; }
         const tNow = performance.now();
         if (tNow - lastAKey < 350 && selectedUnits.size) { seekSelected(); setMode('NORMAL'); lastAKey = 0; }
         else { setMode('AMOVE'); lastAKey = tNow; }
@@ -5140,6 +6403,7 @@ const INPUT = (() => {
       }
       else if (e.code === 'KeyS') sendToSelected('STOP');
       else if (e.code === 'KeyH') sendToSelected('HOLD');
+      else if (e.code === 'KeyF') RENDER.toggleStats();   // F: bật/tắt FPS + draw call
       else if (e.code === 'KeyM') { e.preventDefault(); UI.toggleBigMap(); }
       else if (e.code === 'Escape') {
         if (UI.isBigMapOpen()) UI.toggleBigMap();
@@ -5266,11 +6530,18 @@ const INPUT = (() => {
 
   let buildRot = 0;
   function refreshGhostRot() { const g = RENDER.getGhosts(); if (g && mode === 'BUILD_PLACE') g.rotation.y = -buildRot * Math.PI / 2; }
+  // Con trỏ tấn công (SVG nhúng, không cần file ngoài); trình duyệt không hỗ trợ url() sẽ dùng crosshair
+  const ATTACK_CURSOR = 'url("data:image/svg+xml;charset=utf-8,' + encodeURIComponent(
+    "<svg xmlns='http://www.w3.org/2000/svg' width='28' height='28'><circle cx='14' cy='14' r='8.5' fill='none' stroke='#f87171' stroke-width='2.5'/><path d='M14 2v7M14 19v7M2 14h7M19 14h7' stroke='#f87171' stroke-width='2.5'/></svg>"
+  ) + '") 14 14, crosshair';
+  function applyCursor() {
+    document.body.style.cursor = mode === 'NORMAL' ? 'default' : (mode === 'AMOVE' ? ATTACK_CURSOR : 'crosshair');
+  }
   function setMode(m, btype = '') {
     mode = m;
     pendingBuildType = btype;
     buildAim = null;
-    document.body.style.cursor = m === 'NORMAL' ? 'default' : 'crosshair';
+    applyCursor();
   }
 
   function handleSingleClick(cx, cy, shift) {
@@ -5408,9 +6679,28 @@ const INPUT = (() => {
     AUDIO.playUI();
   }
 
-  function issueMoveOrAttack(t, wp, shift) {
+  function issueMoveOrAttack(t, wp, shift, tid = -1) {
     if (selectedUnits.size === 0) return;
-    NET.sendCommand({ t, ids: [...selectedUnits], x: wp.x, z: wp.z, q: shift });
+    const c = { t, ids: [...selectedUnits], x: wp.x, z: wp.z, q: shift };
+    if (tid !== -1) c.tid = tid;   // A + click vào địch
+    NET.sendCommand(c);
+  }
+
+  // Địch nằm dưới con trỏ (dùng cho A + click vào địch)
+  function enemyAtPoint(wp) {
+    const myPid = NET.N.myPid;
+    let best = null, bestD = 220;
+    for (const u of SIM.S.units) {
+      if (!SIM.isEnemy(u.owner, myPid) || u.hp <= 0 || u.gone || !SIM.isVisibleTo(myPid, u)) continue;
+      const d = SIM.isqrt((u.x - wp.x) ** 2 + (u.z - wp.z) ** 2);
+      if (d < bestD) { bestD = d; best = u; }
+    }
+    if (best) return best;
+    for (const b of SIM.S.blds) {
+      if (!SIM.isEnemy(b.owner, myPid) || b.hp <= 0 || !RENDER.bldShown(b)) continue;
+      if (Math.abs(b.x - wp.x) < 260 && Math.abs(b.z - wp.z) < 260) return b;
+    }
+    return null;
   }
 
   function sendToSelected(t) {
@@ -6356,7 +7646,7 @@ const UI = (() => {
       if (mine.some(u => CONFIG.UNITS[u.type].naval)) addBtn('🚀 Tên lửa (T)', `Tầm ${CONFIG.MISSILE.rng / 100} ô • hồi ${Math.round(CONFIG.MISSILE.cd / CONFIG.TICK_RATE)}s`, () => INPUT.startMissile(), 'btnMsl');
       if (mine.some(u => CONFIG.UNITS[u.type].air)) addBtn('Về sân bay (R)', 'Hạ cánh sân bay gần nhất • bơm xăng', () => INPUT.rtbSelected(), 'btnRTB');
       else if (mine.some(u => CONFIG.FUELTANK[u.type])) addBtn('Về nạp xăng (R)', 'Xe: Trạm xăng • Tàu: Xưởng tàu', () => INPUT.rtbSelected(), 'btnRTB');
-      addBtn('Tấn công-Di chuyển (A)', 'Đánh địch trên đường đi', () => INPUT.setMode('AMOVE'));
+      addBtn('Tấn công-Di chuyển (A)', 'Đánh địch trên đường đi • dừng đúng tầm bắn', () => INPUT.setMode('AMOVE'));
       addBtn('Truy kích (A A)', 'Tự tìm & đánh địch lân cận', () => INPUT.seekSelected());
       addBtn('Dừng (S)', 'Hủy lệnh', () => INPUT.sendToSelected('STOP'));
       addBtn('Giữ vị trí (H)', 'Hold', () => INPUT.sendToSelected('HOLD'));
@@ -6430,6 +7720,14 @@ const UI = (() => {
       ph.style.color = chk.err ? '#fca5a5' : '#86efac';
       const g = RENDER.getGhosts();
       if (g && g.visible && INPUT.buildAim) g.material.color.set(chk.err ? 0xef4444 : 0x22c55e);
+    } else if (INPUT.mode === 'AMOVE') {
+      // Gợi ý chế độ tấn công-di chuyển
+      pb.style.display = 'block';
+      pb.classList.toggle('bottom', !document.body.classList.contains('touch'));
+      document.getElementById('placeMain').textContent = '⚔ Tấn công-di chuyển (A): chuột trái chọn điểm đến hoặc bấm vào quân địch';
+      const ph = document.getElementById('placeHint');
+      ph.textContent = 'Quân tự đánh địch gặp trên đường rồi đi tiếp • dừng đúng tầm bắn • Esc / chuột phải hủy';
+      ph.style.color = '#fca5a5';
     } else pb.style.display = 'none';
     // Nút xây công trình chưa đủ tài nguyên: làm mờ + chữ đỏ
     document.querySelectorAll('#botright .cmdbtn[data-btype]').forEach(b => b.classList.toggle('poor', !SIM.canAfford(me, SIM.bldCost(b.dataset.btype))));
@@ -6761,7 +8059,7 @@ const UI = (() => {
       if (ev.t === 'game_start') {
         const cap = SIM.S.blds.find(b => b.origOwner === myPid && b.type === 'CAP');
         if (cap) { RENDER.camState.x = cap.x / 100; RENDER.camState.z = cap.z / 100; RENDER.camState.dist = 28; }
-        sysChat('⚔️ Mọi quốc gia đã đặt thủ đô — trận đấu bắt đầu!');
+        sysChat('⚔️ Mọi quốc gia đã đặt thủ đô — trận đấu bắt đầu! Mục tiêu: hạ toàn bộ thủ đô đối phương.');
         pushAlert('⚔️ Trận đấu bắt đầu!', cap ? { x: cap.x, z: cap.z } : null);
         lastCmdSig = '';
         const gh = RENDER.getGhosts(); if (gh) { gh.visible = false; gh.scale.set(1, 1, 1); }
